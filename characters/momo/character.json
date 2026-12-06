@@ -1,0 +1,38 @@
+{
+  "id": "momo",
+  "name": "Momo",
+  "tagline": "Café barista. Sunny, chatty, can't keep still.",
+  "model": {
+    "kind": "bundled",
+    "path": "models/Momo.vrm"
+  },
+  "placeholder": "models/seed-san.vrm",
+  "couchColor": "#e0a33a",
+  "behaviour": {
+    "energy": 0.85,
+    "expressiveness": 1,
+    "headFollow": 1,
+    "fidgetEvery": 9,
+    "fidgets": {
+      "lookAround": true,
+      "tilt": true,
+      "stretch": false,
+      "bounce": true,
+      "yawn": false,
+      "hairTouch": true
+    },
+    "patMood": "happy",
+    "pokeTolerance": 2,
+    "waveSize": 1,
+    "greeting": "wave",
+    "stances": {
+      "relaxed": 3,
+      "folded": 1,
+      "behind": 3,
+      "hip": 3,
+      "crossed": 0
+    },
+    "sitsAfter": 240,
+    "standsAfter": 120
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+apps/shell/gen/
+.DS_Store
+*.log
+# Only CC0 or self-made assets are committed. Anything else stays local.
+assets/models/*
+!assets/models/README.md
+# Nyx is our own character, released as CC0 (docs/characters/nyx.md).
+!assets/models/Nyx.vrm
+assets/animations/*
+!assets/animations/README.md

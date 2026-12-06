@@ -1,0 +1,12 @@
+{
+  "name": "eyecandy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @eyecandy/shell tauri dev",
+    "dev:nvidia": "EYECANDY_GPU=nvidia pnpm --filter @eyecandy/shell tauri dev",
+    "build": "pnpm --filter @eyecandy/shell tauri build",
+    "dev:web": "pnpm --filter @eyecandy/renderer dev",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

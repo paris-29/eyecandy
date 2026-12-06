@@ -1,0 +1,8 @@
+{
+  "name": "@eyecandy/protocol",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Messages between the agent sidecar and the avatar UI (relayed by the shell as JSON lines)",
+  "exports": { ".": "./src/index.ts" }
+}

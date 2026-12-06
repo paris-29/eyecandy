@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Avatar and settings windows: events, dragging the borderless avatar window",
+  "windows": ["avatar", "settings", "planner"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "nyx",
+  "name": "Nyx",
+  "tagline": "Night librarian. Calm, soft-spoken, reads over your shoulder.",
+  "model": {
+    "kind": "bundled",
+    "path": "models/Nyx.vrm"
+  },
+  "placeholder": "models/AvatarSample_D.vrm",
+  "couchColor": "#3d4466",
+  "behaviour": {
+    "energy": 0.3,
+    "expressiveness": 0.7,
+    "headFollow": 0.75,
+    "fidgetEvery": 18,
+    "fidgets": {
+      "lookAround": true,
+      "tilt": true,
+      "stretch": true,
+      "bounce": false,
+      "yawn": true,
+      "hairTouch": true
+    },
+    "patMood": "relaxed",
+    "pokeTolerance": 5,
+    "waveSize": 0.45,
+    "greeting": "nod",
+    "stances": {
+      "relaxed": 2,
+      "folded": 4,
+      "behind": 3,
+      "hip": 0,
+      "crossed": 1
+    },
+    "sitsAfter": 90,
+    "standsAfter": 0
+  }
+}

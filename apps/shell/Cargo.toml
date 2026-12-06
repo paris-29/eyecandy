@@ -1,0 +1,33 @@
+[package]
+name = "eyecandy-shell"
+version = "0.1.0"
+description = "Eyecandy desktop shell: transparent avatar window, input and OS access"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "eyecandy"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+# Keep debug builds light: the dependency tree is large and full debuginfo
+# needs several GB of RAM to link.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
