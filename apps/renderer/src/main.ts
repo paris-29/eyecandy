@@ -407,6 +407,7 @@ function voiceConfig(): VoiceConfig {
     voice: character.voice.id,
     speed: character.voice.speed,
     names: [character.name, ...settings.wakeNames],
+    muted: settings.micMuted,
   };
 }
 let voiceSent = '';
@@ -533,6 +534,7 @@ const holo = createHolo(document.body, {
     userTypingUntil = performance.now() / 1000 + 1.2;
   },
   talk: () => talk(),
+  mute: (m) => void updateSettings({ micMuted: m }),
   collapsed: (c) => void updateSettings({ chatCollapsed: c }),
   sessions: () => void sendToAgent({ type: 'sessions' }).catch((e) => holo.note(String(e))),
   resume: (it) => void continueSession(it),
@@ -1737,6 +1739,7 @@ async function start() {
     }
     if (next.character === prev.character) configureVoice();
     if (next.chatCollapsed !== prev.chatCollapsed) holo.setCollapsed(next.chatCollapsed);
+    holo.setMuted(next.micMuted, next.voiceEnabled);
     if (next.voiceEnabled !== prev.voiceEnabled) {
       holo.setVoice(true, false);
       if (!next.voiceEnabled) {
@@ -1765,6 +1768,7 @@ async function start() {
   await mount(character.model);
   holo.setCollapsed(settings.chatCollapsed);
   holo.setVoice(true, false);
+  holo.setMuted(settings.micMuted, settings.voiceEnabled);
   if (settings.codingMode) setCoding(true);
   else if (settings.chatMode) setChat(true);
   if (!DEMO) configureVoice();

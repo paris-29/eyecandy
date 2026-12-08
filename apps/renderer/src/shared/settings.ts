@@ -64,6 +64,8 @@ export interface Settings {
   wakeWord: boolean;
   voiceConversation: boolean;
   speakReplies: boolean;
+  /** Mic switch off: closed except for an explicit Talk (one request). */
+  micMuted: boolean;
   /** Chat mode opens the chat in its own window, and she sits on top of it. */
   chatWindow: boolean;
   chatCollapsed: boolean;
@@ -115,6 +117,7 @@ export const DEFAULTS: Settings = {
   wakeWord: false,
   voiceConversation: true,
   speakReplies: false,
+  micMuted: false,
   chatWindow: true,
   chatCollapsed: false,
   music: true,

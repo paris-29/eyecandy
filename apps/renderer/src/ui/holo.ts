@@ -10,6 +10,8 @@ export interface HoloHooks {
   answer(id: string, decision: 'once' | 'session' | 'deny'): void;
   /** Mic button: listen for one spoken request. */
   talk(): void;
+  /** Mic switch: true = keep the microphone closed (Talk still works once). */
+  mute(muted: boolean): void;
   /** The panel was hidden or brought back by its own buttons. */
   collapsed(collapsed: boolean): void;
   /** The user is typing (she glances at the panel). */
@@ -71,6 +73,9 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
       <span class="holo-dot"></span>
       <div class="holo-title"><b class="holo-name"></b><span class="holo-cwd"></span></div>
       <span class="holo-status"></span>
+      <button class="holo-btn holo-micswitch" type="button" title="Microphone on: click to switch it off" aria-label="Microphone switch" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg>
+      </button>
       <button class="holo-btn holo-stop" title="Stop (Esc)">Stop</button>
       <button class="holo-btn holo-continue" title="Continue an earlier session" aria-label="Continue an earlier session">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg>
@@ -99,6 +104,9 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
     <button class="dock-chat" title="Show the chat" aria-label="Show the chat">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>
       <span class="holo-dot"></span>
+    </button>
+    <button class="dock-micswitch" title="Microphone on: click to switch it off" aria-label="Microphone switch" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg>
     </button>
     <button class="dock-mic" title="Talk" aria-label="Talk" hidden>
       <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3"/></svg>
@@ -215,6 +223,21 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
   stopBtn.addEventListener('click', () => hooks.interrupt());
   const micBtn = $<HTMLButtonElement>('.holo-mic');
   micBtn.addEventListener('click', () => hooks.talk());
+  // The mic switch (header and dock): muted = the mic stays closed.
+  let muted = false;
+  const switches = [$<HTMLButtonElement>('.holo-micswitch'), tab.querySelector('.dock-micswitch') as HTMLButtonElement];
+  const showMuted = (m: boolean) => {
+    muted = m;
+    for (const b of switches) {
+      b.classList.toggle('muted', m);
+      b.setAttribute('aria-pressed', String(m));
+      b.title = m ? 'Microphone off (Talk still works once): click to switch it on' : 'Microphone on: click to switch it off';
+    }
+  };
+  for (const b of switches) b.addEventListener('click', () => {
+    showMuted(!muted);
+    hooks.mute(muted);
+  });
   $<HTMLButtonElement>('.holo-new').addEventListener('click', () => {
     log.replaceChildren();
     streams.clear();
@@ -357,6 +380,11 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
       micBtn.classList.toggle('listening', listening);
       dockMic.hidden = !on;
       dockMic.classList.toggle('listening', listening);
+    },
+    /** Reflects the mic switch (settings.micMuted); it shows only while voice is on. */
+    setMuted(m: boolean, voiceOn: boolean) {
+      showMuted(m);
+      for (const b of switches) b.hidden = !voiceOn;
     },
     /** Puts the collapsed dock at (x, y) in window px (beside her). */
     anchorDock(x: number, y: number) {

@@ -32,6 +32,7 @@ async function main() {
     close: () => void updateSettings({ chatMode: false }),
     answer: (id, decision) => void sendToAgent({ type: 'permission-reply', id, decision }).catch(() => {}),
     talk: () => hook('talk'),
+    mute: (m) => void updateSettings({ micMuted: m }),
     collapsed: () => {},
     typing: () => hook('typing'),
     sessions: () => void sendToAgent({ type: 'sessions' }).catch((e) => holo.note(String(e))),
@@ -40,6 +41,7 @@ async function main() {
   const show = () => holo.show(character.name, settings.agentCwd || '~', character.couchColor, true);
   show();
   holo.setVoice(true, false);
+  holo.setMuted(settings.micMuted, settings.voiceEnabled);
 
   onAgent((m) => {
     if (m.type === 'sessions') holo.showSessions(m.items);
@@ -52,6 +54,7 @@ async function main() {
   onSettingsChanged(async (next) => {
     const switched = next.character !== settings.character || next.agentCwd !== settings.agentCwd;
     settings = next;
+    holo.setMuted(next.micMuted, next.voiceEnabled);
     if (switched) {
       character = findCharacter(await listCharacters(), settings.character);
       show();

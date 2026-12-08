@@ -148,6 +148,9 @@ pub struct Settings {
     pub voice_conversation: bool,
     /// Also read answers to typed messages aloud.
     pub speak_replies: bool,
+    /// Mic switch off: the mic stays closed (no wake word, no listening after answers);
+    /// only an explicit Talk opens it for one request.
+    pub mic_muted: bool,
     /// Chat mode opens the chat in its own window, and she sits on top of it.
     pub chat_window: bool,
     /// The chat panel is hidden (coding/chat mode stays on; the window narrows).
@@ -221,6 +224,7 @@ impl Default for Settings {
             wake_word: false,
             voice_conversation: true,
             speak_replies: false,
+            mic_muted: false,
             chat_window: true,
             chat_collapsed: false,
             music: true,

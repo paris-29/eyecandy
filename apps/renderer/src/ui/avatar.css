@@ -251,6 +251,11 @@ canvas#stage { display: block; width: 100vw; height: 100vh; }
 
 /* Voice ------------------------------------------------------------------------ */
 .holo-mic.listening { background: #ff5f7a; border-color: #ff5f7a; animation: holo-pulse 0.9s infinite; }
+/* Mic switch: the slash shows only when the mic is switched off. */
+.holo-micswitch, .dock-micswitch { line-height: 0; }
+.holo-micswitch .slash, .dock-micswitch .slash { display: none; }
+.holo-micswitch.muted .slash, .dock-micswitch.muted .slash { display: inline; }
+.holo-micswitch.muted, .holo-dock .dock-micswitch.muted { color: #ff8fa3; border-color: #ff5f7a; }
 .holo-line.user.voice::before { content: '🎙 '; }
 .mic-indicator {
   position: fixed; left: 8px; top: 8px; z-index: 16; display: flex; align-items: center; gap: 5px;
