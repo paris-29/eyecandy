@@ -57,6 +57,8 @@ async function main() {
       show();
     }
   });
+  // The agent may have started (or be waiting on a permission) before this window opened.
+  sendToAgent({ type: 'status-query' }).catch(() => {});
   // What was said before, or the sessions to pick up.
   if (settings.agentSession) sendToAgent({ type: 'history', sessionId: settings.agentSession }).catch(() => {});
   else sendToAgent({ type: 'sessions' }).catch(() => {});

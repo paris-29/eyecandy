@@ -1665,7 +1665,8 @@ shell.listen<{ kind: string; item?: SessionItem }>('chat-hook', (h) => {
 });
 shell.listen('perch-lost', () => {
   const a = avatar;
-  if (!a?.sit.sitting) return;
+  // In her coding chair she is not perched on anything (a closing chat window is fine).
+  if (!a?.sit.sitting || codingOn) return;
   a.sit.end();
   a.face.show('surprised', 1, 0.8, nowS());
   void fallToBottom();
@@ -1700,7 +1701,11 @@ async function start() {
       setChat(true);
     }
     if (next.codingMode !== prev.codingMode) {
-      if (next.codingMode) chatOn = false;
+      if (next.codingMode && chatOn) {
+        // Coding replaces chat: the chat window closes (its panel moves to the desk).
+        chatOn = false;
+        void shell.closeChat();
+      }
       setCoding(next.codingMode);
     }
     else if (

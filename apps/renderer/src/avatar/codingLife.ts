@@ -90,7 +90,13 @@ export class CodingLife {
       return out;
     }
 
-    if (state === 'working' || state === 'starting') {
+    if (state === 'starting') {
+      // The session is booting: she watches the display come up, hands resting.
+      out.focus = 'panel';
+      return out;
+    }
+
+    if (state === 'working') {
       out.typing = 1;
       // Typing with glances at the display between bursts.
       if (now >= this.nextGlance) {

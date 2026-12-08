@@ -18,7 +18,14 @@ import { markEyecandy, recentSessions, sessionHistory } from './sessions.ts';
 const EMOTIONS = ['neutral', 'happy', 'excited', 'relaxed', 'shy', 'surprised', 'sad', 'angry', 'pout', 'sleepy', 'thinking', 'confused', 'smug', 'wink', 'bored'];
 const TAG = new RegExp(`\\s*\\[(${EMOTIONS.join('|')})\\]\\s*$`, 'i');
 
-const send = (m: ToUi) => process.stdout.write(JSON.stringify(m) + '\n');
+/** The last status sent and the permission cards still open, for windows that open later. */
+let lastStatus: ToUi = { type: 'status', state: 'stopped' };
+const openPermissions = new Map<string, ToUi>();
+const send = (m: ToUi) => {
+  if (m.type === 'status') lastStatus = m;
+  if (m.type === 'permission') openPermissions.set(m.id, m);
+  process.stdout.write(JSON.stringify(m) + '\n');
+};
 const log = (level: 'info' | 'warn' | 'error', message: string) => {
   process.stderr.write(`[agent] ${level}: ${message}\n`);
   if (level !== 'info') send({ type: 'log', level, message });
@@ -163,6 +170,7 @@ function canUseTool(config: AgentConfig) {
       pending.set(id, resolve);
       opts.signal.addEventListener('abort', () => {
         pending.delete(id);
+        openPermissions.delete(id);
         resolve({ behavior: 'deny', message: 'Cancelled.' });
       });
     }).then((r) => {
@@ -173,6 +181,7 @@ function canUseTool(config: AgentConfig) {
 }
 
 function answerPermission(id: string, decision: 'once' | 'session' | 'deny') {
+  openPermissions.delete(id);
   const resolve = pending.get(id);
   const tool = permissionTool.get(id);
   permissionTool.delete(id);
@@ -392,6 +401,20 @@ function start(c: AgentConfig) {
   });
   current = q;
   void pump(q, gen);
+  // With streaming input Claude Code only sends `system/init` once the first message
+  // arrives, so "starting" would stick (and she would type at her desk) until you spoke.
+  // The control handshake finishes as soon as the process is up: she is ready then.
+  q.initializationResult().then(
+    () => {
+      if (gen === generation && !turnRunning) send({ type: 'status', state: 'idle' });
+    },
+    (err) => {
+      if (gen !== generation) return;
+      const message = err instanceof Error ? err.message : String(err);
+      log('error', `could not start Claude Code: ${message}`);
+      send({ type: 'status', state: 'error', detail: message });
+    },
+  );
 }
 
 function stop() {
@@ -401,6 +424,7 @@ function stop() {
   inbox = null;
   for (const [, resolve] of pending) resolve({ behavior: 'deny', message: 'Session ended.' });
   pending.clear();
+  openPermissions.clear();
   interruptedTurns = 0;
   activeSession = null;
   voice.turnDone();
@@ -455,7 +479,8 @@ function handle(m: SDKMessage, text: Map<number, string>, tools: Map<string, str
       if ('subtype' in m && m.subtype === 'init') {
         activeSession = m.session_id;
         send({ type: 'session', sessionId: m.session_id });
-        send({ type: 'status', state: 'idle' });
+        // init arrives with the first message: that turn is already under way.
+        send({ type: 'status', state: turnRunning ? 'thinking' : 'idle' });
       }
       return;
     case 'stream_event': {
@@ -621,6 +646,10 @@ rl.on('line', (line) => {
       return;
     case 'permission-reply':
       answerPermission(msg.id, msg.decision);
+      return;
+    case 'status-query':
+      send(lastStatus);
+      for (const p of openPermissions.values()) send(p);
       return;
     case 'reset':
       if (config) start({ ...config, resume: undefined });

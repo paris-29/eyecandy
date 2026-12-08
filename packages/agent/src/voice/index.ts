@@ -81,10 +81,9 @@ export class Voice {
   private syncMic() {
     const l = this.listener;
     if (!l) return;
-    const want =
-      !!this.cfg?.enabled &&
-      !!this.speaker &&
-      (this.cfg.wakeWord || this.convo || this.state === 'listening' || this.state === 'hearing' || this.state === 'transcribing');
+    const asked = this.state === 'listening' || this.state === 'hearing' || this.state === 'transcribing';
+    // Muted: only a request you asked for (Talk) opens it.
+    const want = !!this.cfg?.enabled && !!this.speaker && (asked || (!this.cfg.muted && (this.cfg.wakeWord || this.convo)));
     if (want) l.start();
     else l.stop();
   }
@@ -94,7 +93,7 @@ export class Voice {
     this.convo = false;
     this.expectUntil = 0;
     if (!this.cfg?.enabled) return this.set('off');
-    this.set(this.cfg.wakeWord ? 'wake' : 'idle');
+    this.set(this.cfg.wakeWord && !this.cfg.muted ? 'wake' : 'idle');
   }
 
   private listen(ms: number) {
@@ -159,7 +158,8 @@ export class Voice {
   talk(): void {
     if (!this.ready || !this.cfg) return;
     if (this.speakingOrReplying) this.interruptAll();
-    this.convo = this.cfg.conversation;
+    // Muted: just this one request, no back-and-forth after it.
+    this.convo = this.cfg.conversation && !this.cfg.muted;
     this.listen(TALK_TIMEOUT_MS);
   }
 
@@ -184,7 +184,7 @@ export class Voice {
     this.heardExpected = false;
     const busy = this.speakingOrReplying;
     // Only these reasons to even look at what was said.
-    if (!expecting && !cfg.wakeWord && !(this.convo && busy)) return;
+    if (!expecting && (cfg.muted || (!cfg.wakeWord && !(this.convo && busy)))) return;
 
     let text = '';
     try {

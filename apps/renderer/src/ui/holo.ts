@@ -261,11 +261,14 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
         break;
       }
       case 'permission': {
+        // A window that opened later asks for open cards again: show each one once.
+        if (log.querySelector(`[data-perm="${CSS.escape(m.id)}"]`)) break;
         const card = add(
           `permission risk-${m.risk}`,
           `<div class="perm-title">${esc(m.title)}</div><pre class="perm-detail">${esc(m.detail)}</pre>
            <div class="perm-actions"><button data-d="once">Allow once</button><button data-d="session">Allow this session</button><button data-d="deny">Deny</button></div>`,
         );
+        card.dataset.perm = m.id;
         card.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
           b.addEventListener('click', () => {
             const d = b.dataset.d as 'once' | 'session' | 'deny';

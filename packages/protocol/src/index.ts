@@ -67,6 +67,11 @@ export interface VoiceConfig {
   speed: number;
   /** Names that wake her ("Hey Nyx"). */
   names: string[];
+  /**
+   * Mic switch off: the microphone stays closed (no wake word, no listening after her
+   * answers). Only an explicit Talk (button, T key, menu) opens it, for that one request.
+   */
+  muted?: boolean;
 }
 
 // ---- sessions (Continue) ---------------------------------------------------------------
@@ -169,4 +174,6 @@ export type ToAgent =
   /** Stop talking and end the conversation. */
   | { type: 'stop-speaking' }
   /** Say this (reminders, greetings, voice preview); not sent to the assistant. */
-  | { type: 'say'; text: string; voice?: number };
+  | { type: 'say'; text: string; voice?: number }
+  /** A window that just opened (the chat window) asks for the current status and open permission cards. */
+  | { type: 'status-query' };
