@@ -30,7 +30,7 @@ import { Stroll } from './avatar/stroll';
 import { CodingLife } from './avatar/codingLife';
 import { ClothCalm } from './avatar/cloth';
 import { createBubble } from './ui/bubble';
-import { addReminder, addTodo, editPlanner, formatWhen, getPlanner, onPlannerChanged, type Planner, type Reminder, type ReminderKind } from './shared/planner';
+import { addJob, addReminder, addTodo, describeSchedule, editPlanner, formatWhen, getPlanner, nextRun, onPlannerChanged, parseSchedule, type Job, type Planner, type Reminder, type ReminderKind } from './shared/planner';
 import { HoloCards } from './avatar/holoCards';
 import { createHolo } from './ui/holo';
 import { onAgent, sendToAgent } from './agent/client';
@@ -737,6 +737,14 @@ onAgent((m) => {
     if (!m.items.length) sendToAgent({ type: 'sessions' }).catch(() => {});
     return;
   }
+  if (m.type === 'job-result') {
+    routineDone(m);
+    return;
+  }
+  if (m.type === 'job-started') {
+    routinesRunning.add(m.id);
+    return;
+  }
   if (m.type === 'speech-stop') {
     player.stop();
     return;
@@ -794,7 +802,7 @@ onAgent((m) => {
 });
 
 // ---- planner: fire due reminders, alarms and timers ---------------------------------
-let planner: Planner = { todos: [], reminders: [] };
+let planner: Planner = { todos: [], reminders: [], jobs: [] };
 void getPlanner().then((p) => (planner = p)).catch(() => {});
 onPlannerChanged((p) => (planner = p));
 
@@ -848,6 +856,66 @@ window.setInterval(() => {
   // Several due at once (e.g. after sleep): announce them one after another.
   due.forEach((r, i) => window.setTimeout(() => announce(r), i * 4000));
 }, 1000);
+
+// ---- routines (scheduled jobs): run when due, report the result --------------------------
+/** Runs a routine now; its schedule moves on (a missed run while the PC slept runs once). */
+async function runRoutine(id: string, manual = false): Promise<Job | null> {
+  let job: Job | null = null;
+  await editPlanner((p) => {
+    const j = p.jobs.find((x) => x.id === id);
+    if (!j) return;
+    j.lastRun = Date.now();
+    if (!manual) {
+      j.nextRun = nextRun(j.schedule, Date.now());
+      if (j.schedule.kind === 'once') j.enabled = false;
+    }
+    job = { ...j };
+  });
+  if (!job) return null;
+  const j = job as Job;
+  routinesRunning.add(j.id);
+  sendToAgent({ type: 'job', id: j.id, name: j.name, prompt: j.prompt, config: agentConfig() }).catch((e) => {
+    routinesRunning.delete(j.id);
+    bubble.say(`Couldn't start “${j.name}”: ${e}`);
+  });
+  return j;
+}
+const routinesRunning = new Set<string>();
+window.setInterval(() => {
+  if (DEMO) return;
+  const now = Date.now();
+  for (const j of planner.jobs) {
+    if (!j.enabled || j.nextRun === null || j.nextRun > now || routinesRunning.has(j.id)) continue;
+    j.nextRun = null; // local copy: fire once; the saved one moves on in runRoutine
+    void runRoutine(j.id);
+  }
+}, 5000);
+
+// The Planner window's "Run now".
+shell.listen<{ id: string }>('routine-run', (p) => void runRoutine(p.id, true));
+
+function routineDone(m: { id: string; ok: boolean; text: string }) {
+  routinesRunning.delete(m.id);
+  const j = planner.jobs.find((x) => x.id === m.id);
+  void editPlanner((p) => {
+    const x = p.jobs.find((y) => y.id === m.id);
+    if (!x) return;
+    x.lastOk = m.ok;
+    x.lastResult = m.text.slice(0, 1200);
+  });
+  const name = j?.name ?? 'Routine';
+  const short = m.text.length > 220 ? `${m.text.slice(0, 217)}…` : m.text;
+  bubble.say(`${m.ok ? '✓' : '⚠'} ${name}: ${short}`);
+  void shell.notify(`Routine · ${name}`, m.text.slice(0, 400));
+  chime(1);
+  const a = avatar;
+  if (a) {
+    a.emotions.show(m.ok ? 'happy' : 'sad', nowS(), 0.7, 2.5);
+    if (m.ok && !codingOn) a.reactions.wave(nowS());
+  }
+  if (settings.voiceEnabled && j?.speak) sendToAgent({ type: 'say', text: `${name}. ${m.text}` }).catch(() => {});
+  if (codingOn || chatOn) holo.note(`Routine “${name}” ${m.ok ? 'finished' : 'had a problem'}: ${m.text}`);
+}
 
 /** Answers the assistant's planner tools (the UI owns the planner data). */
 /** The assistant moving her own body (packages/agent/src/avatar.ts). */
@@ -987,6 +1055,37 @@ async function answerPlanner(reqId: string, op: string, args: Record<string, unk
       await editPlanner((p) => addReminder(p, text, at, kind));
       result = `${kind[0].toUpperCase() + kind.slice(1)} set for ${formatWhen(at)}: "${text}".`;
       avatar?.reactions.nod(nowS());
+    } else if (op === 'list_jobs') {
+      const p = await getPlanner();
+      result = p.jobs.length
+        ? [
+            `Local time now: ${new Date().toLocaleString()}`,
+            ...p.jobs.map(
+              (j) =>
+                `- [${j.id}] ${j.name} — ${describeSchedule(j.schedule)}${j.enabled ? '' : ' (paused)'}; next: ${j.nextRun ? formatWhen(j.nextRun) : 'none'}; prompt: ${j.prompt}${j.lastRun ? `; last run ${formatWhen(j.lastRun)} ${j.lastOk ? 'ok' : 'failed'}: ${(j.lastResult ?? '').slice(0, 200)}` : ''}`,
+            ),
+          ].join('\n')
+        : 'No routines yet.';
+    } else if (op === 'add_job') {
+      const schedule = parseSchedule(str('schedule'));
+      if (!schedule) throw new Error('schedule not understood: use "daily 09:00", "weekdays 18:30", "mon,fri 07:15", "every 30m", "every 2h", "once YYYY-MM-DDTHH:MM" or "M H * * DOW"');
+      if (schedule.kind === 'once' && schedule.at < Date.now()) throw new Error('that time is in the past');
+      let job: Job | null = null;
+      await editPlanner((p) => (job = addJob(p, str('name'), str('prompt'), schedule, args.speak === true)));
+      const j = job as unknown as Job;
+      result = `Routine [${j.id}] "${j.name}" set: ${describeSchedule(j.schedule)}; first run ${j.nextRun ? formatWhen(j.nextRun) : 'never'}.`;
+      avatar?.reactions.nod(nowS());
+    } else if (op === 'remove_job' || op === 'run_job') {
+      const match = str('match').toLowerCase();
+      const j = (await getPlanner()).jobs.find((x) => x.id === match || x.name.toLowerCase().includes(match));
+      if (!j) throw new Error(`no routine matches "${match}"`);
+      if (op === 'remove_job') {
+        await editPlanner((p) => (p.jobs = p.jobs.filter((x) => x.id !== j.id)));
+        result = `Removed routine "${j.name}".`;
+      } else {
+        await runRoutine(j.id, true);
+        result = `Started "${j.name}"; its report will show when it finishes.`;
+      }
     } else {
       ok = false;
       result = `unknown planner operation ${op}`;

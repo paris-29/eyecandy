@@ -75,7 +75,7 @@ pub fn agent_send(app: AppHandle, state: State<AgentState>, msg: Value) -> Resul
     // The active profile's API key joins the assistant's config here, so it never passes
     // through a window.
     let mut msg = msg;
-    if msg["type"] == "config" {
+    if msg["type"] == "config" || msg["type"] == "job" {
         let profile = app.state::<crate::settings::SettingsState>().0.lock().unwrap().active_profile.clone();
         if let Some(cfg) = msg.get_mut("config").and_then(|c| c.as_object_mut()) {
             if let Some(key) = crate::secrets::api_key(&profile) {

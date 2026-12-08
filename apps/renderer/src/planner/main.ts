@@ -1,8 +1,13 @@
 import '../settings/settings.css';
 import './planner.css';
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import { inTauri, suppressNativeContextMenu } from '../bridge';
 import {
+  addJob,
+  describeSchedule,
+  nextRun,
+  type Job,
+  type JobSchedule,
   addReminder,
   addTodo,
   editPlanner,
@@ -14,9 +19,9 @@ import {
 } from '../shared/planner';
 
 suppressNativeContextMenu();
-type Tab = 'todo' | 'reminders' | 'timer';
+type Tab = 'todo' | 'reminders' | 'timer' | 'routines';
 const app = document.querySelector<HTMLElement>('#app')!;
-let planner: Planner = { todos: [], reminders: [] };
+let planner: Planner = { todos: [], reminders: [], jobs: [] };
 let tab: Tab = (new URLSearchParams(location.search).get('tab') as Tab) || 'todo';
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -31,8 +36,8 @@ const body = h('section', { className: 'tab-body' });
 
 function render() {
   tabs.replaceChildren(
-    ...(['todo', 'reminders', 'timer'] as Tab[]).map((t) => {
-      const b = h('button', { type: 'button', textContent: t === 'todo' ? 'To-do' : t === 'reminders' ? 'Reminders' : 'Timer' });
+    ...(['todo', 'reminders', 'timer', 'routines'] as Tab[]).map((t) => {
+      const b = h('button', { type: 'button', textContent: { todo: 'To-do', reminders: 'Reminders', timer: 'Timer', routines: 'Routines' }[t] });
       b.setAttribute('aria-pressed', String(t === tab));
       b.addEventListener('click', () => {
         tab = t;
@@ -41,7 +46,7 @@ function render() {
       return b;
     }),
   );
-  body.replaceChildren(tab === 'todo' ? todoView() : tab === 'reminders' ? remindersView() : timerView());
+  body.replaceChildren(tab === 'todo' ? todoView() : tab === 'reminders' ? remindersView() : tab === 'routines' ? routinesView() : timerView());
 }
 
 function todoView(): HTMLElement {
@@ -139,18 +144,178 @@ function timerView(): HTMLElement {
   return h('div', {}, label, presets, h('div', { className: 'row-inline' }, custom, go), running.length ? list : h('p', { className: 'empty', textContent: 'No timers running.' }));
 }
 
+// ---- routines (scheduled jobs) ------------------------------------------------------------------
+// The form lives outside render() so a planner update (a routine finishing) never wipes what
+// you are typing.
+const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const DAY_TITLES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const rName = h('input', { type: 'text', placeholder: 'Name, e.g. Morning brief', maxLength: 80 });
+const rPrompt = h('textarea', { rows: 3, placeholder: 'What should she do? e.g. “Look at my to-dos and reminders and give me a short plan for today.”', maxLength: 2000 });
+const rKind = h('select', {}, h('option', { value: 'daily', textContent: 'At a time' }), h('option', { value: 'every', textContent: 'Every…' }), h('option', { value: 'once', textContent: 'Once' }));
+const rTime = h('input', { type: 'time', value: '09:00' });
+const rDays = new Set<number>([0, 1, 2, 3, 4, 5, 6]);
+const rDayBtns = DAY_LETTERS.map((l, i) => {
+  const b = h('button', { type: 'button', className: 'day', textContent: l, title: DAY_TITLES[i] });
+  b.addEventListener('click', () => {
+    if (rDays.has(i) && rDays.size > 1) rDays.delete(i);
+    else rDays.add(i);
+    syncForm();
+  });
+  return b;
+});
+const rEvery = h('input', { type: 'number', min: 5, max: 1440, value: '60' });
+const rUnit = h('select', {}, h('option', { value: '1', textContent: 'minutes' }), h('option', { value: '60', textContent: 'hours', selected: true }));
+rEvery.value = '2';
+const rOnce = h('input', { type: 'datetime-local' });
+const rSpeak = h('input', { type: 'checkbox' });
+const rHint = h('span', { className: 'next-hint' });
+const rWhenDaily = h('div', { className: 'row-inline' }, rTime, h('div', { className: 'days' }, ...rDayBtns));
+const rWhenEvery = h('div', { className: 'row-inline' }, h('span', { textContent: 'Every' }), rEvery, rUnit);
+const rWhenOnce = h('div', { className: 'row-inline' }, rOnce);
+const rForm = h(
+  'form',
+  { className: 'add stack routine-form' },
+  rName,
+  rPrompt,
+  h('div', { className: 'row-inline' }, rKind, rHint),
+  rWhenDaily,
+  rWhenEvery,
+  rWhenOnce,
+  h('div', { className: 'row-inline spread' }, h('label', { className: 'check' }, rSpeak, h('span', { textContent: 'Read the result aloud (voice on)' })), h('button', { type: 'submit', className: 'primary', textContent: 'Add routine' })),
+);
+function formSchedule(): JobSchedule | null {
+  if (rKind.value === 'every') {
+    const minutes = Math.round(Number(rEvery.value) * Number(rUnit.value));
+    return minutes >= 5 ? { kind: 'every', minutes } : null;
+  }
+  if (rKind.value === 'once') {
+    const at = new Date(rOnce.value).getTime();
+    return Number.isFinite(at) ? { kind: 'once', at } : null;
+  }
+  return /^\d{2}:\d{2}$/.test(rTime.value) ? { kind: 'daily', time: rTime.value, days: rDays.size === 7 ? [] : [...rDays].sort() } : null;
+}
+function syncForm() {
+  rWhenDaily.hidden = rKind.value !== 'daily';
+  rWhenEvery.hidden = rKind.value !== 'every';
+  rWhenOnce.hidden = rKind.value !== 'once';
+  rDayBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(rDays.has(i))));
+  const s = formSchedule();
+  const next = s && nextRun(s, Date.now());
+  rHint.textContent = s ? `${describeSchedule(s)}${next ? ` · first ${formatWhen(next)}` : ' · in the past'}` : '';
+}
+for (const el of [rKind, rTime, rEvery, rUnit, rOnce]) el.addEventListener('input', syncForm);
+{
+  const soon = new Date(Date.now() + 60 * 60_000);
+  soon.setSeconds(0, 0);
+  rOnce.value = new Date(soon.getTime() - soon.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+rForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const schedule = formSchedule();
+  const prompt = rPrompt.value.trim();
+  if (!schedule || !prompt) {
+    rHint.textContent = !prompt ? 'Write what she should do.' : 'Pick when it runs.';
+    return;
+  }
+  void editPlanner((p) => addJob(p, rName.value, prompt, schedule, rSpeak.checked));
+  rName.value = '';
+  rPrompt.value = '';
+});
+syncForm();
+
+/** Ready-made routines that only need her own tools and the web (no permissions to ask). */
+const TEMPLATES: Array<{ icon: string; name: string; prompt: string; schedule: JobSchedule }> = [
+  { icon: '☀️', name: 'Morning brief', prompt: 'Give me a short morning brief: the date, my open to-dos and today’s reminders from the planner, and one line of encouragement.', schedule: { kind: 'daily', time: '09:00', days: [] } },
+  { icon: '🌙', name: 'Evening wrap-up', prompt: 'Look at my to-dos: what is still open? Suggest the three most important ones for tomorrow, in one short message.', schedule: { kind: 'daily', time: '21:30', days: [] } },
+  { icon: '📰', name: 'Tech news', prompt: 'Search the web for the three most important tech news stories of today and give me one line each, with the source.', schedule: { kind: 'daily', time: '13:00', days: [1, 2, 3, 4, 5] } },
+  { icon: '💧', name: 'Water & stretch check', prompt: 'Say one short, varied line reminding me to drink water and stretch. Use the time of day.', schedule: { kind: 'every', minutes: 120 } },
+];
+
+function routinesView(): HTMLElement {
+  const templates = h(
+    'div',
+    { className: 'templates' },
+    ...TEMPLATES.map((t) => {
+      const b = h('button', { type: 'button', className: 'template', title: t.prompt });
+      b.append(h('span', { textContent: t.icon }), h('span', { textContent: t.name }), h('small', { textContent: describeSchedule(t.schedule) }));
+      b.addEventListener('click', () => {
+        rName.value = t.name;
+        rPrompt.value = t.prompt;
+        if (t.schedule.kind === 'daily') {
+          rKind.value = 'daily';
+          rTime.value = t.schedule.time;
+          rDays.clear();
+          (t.schedule.days.length ? t.schedule.days : [0, 1, 2, 3, 4, 5, 6]).forEach((d) => rDays.add(d));
+        } else if (t.schedule.kind === 'every') {
+          rKind.value = 'every';
+          rEvery.value = String(t.schedule.minutes % 60 === 0 ? t.schedule.minutes / 60 : t.schedule.minutes);
+          rUnit.value = t.schedule.minutes % 60 === 0 ? '60' : '1';
+        }
+        syncForm();
+        rPrompt.focus();
+      });
+      return b;
+    }),
+  );
+  const list = h('ul', { className: 'items routines' });
+  for (const j of [...planner.jobs].sort((a, b) => (a.nextRun ?? Infinity) - (b.nextRun ?? Infinity))) list.append(routineItem(j));
+  return h(
+    'div',
+    {},
+    h('p', { className: 'intro', textContent: 'Routines are jobs she runs on a schedule, like cron: she does the task on her own and tells you the result. She can’t ask for permission then, so anything that would need your OK is skipped (allow it in Settings › Access if you trust it). You can also just tell her: “every weekday at 6 check…”.' }),
+    templates,
+    rForm,
+    planner.jobs.length ? list : h('p', { className: 'empty', textContent: 'No routines yet. Start from an idea above, or write your own.' }),
+  );
+}
+
+function routineItem(j: Job): HTMLElement {
+  const on = h('input', { type: 'checkbox', checked: j.enabled, title: j.enabled ? 'On' : 'Paused' });
+  on.setAttribute('aria-label', `${j.name} on`);
+  on.addEventListener('change', () =>
+    void editPlanner((p) => {
+      const x = p.jobs.find((y) => y.id === j.id);
+      if (!x) return;
+      x.enabled = on.checked;
+      // Turned back on: the next run counts from now (no burst of missed runs).
+      if (on.checked) x.nextRun = nextRun(x.schedule, Date.now());
+    }),
+  );
+  const run = h('button', { type: 'button', textContent: 'Run now', title: 'Run it now (its schedule stays)' });
+  run.addEventListener('click', () => {
+    run.disabled = true;
+    run.textContent = 'Started';
+    if (inTauri) void emit('routine-run', { id: j.id });
+  });
+  const del = h('button', { type: 'button', className: 'icon danger', textContent: '✕', title: 'Delete' });
+  del.addEventListener('click', () => {
+    if (confirm(`Delete the routine “${j.name}”?`)) void editPlanner((p) => (p.jobs = p.jobs.filter((x) => x.id !== j.id)));
+  });
+  const meta = [describeSchedule(j.schedule), j.enabled ? (j.nextRun ? `next ${formatWhen(j.nextRun)}` : 'nothing scheduled') : 'paused'].join(' · ');
+  const last = j.lastRun
+    ? h('details', { className: `last ${j.lastOk ? 'ok' : 'failed'}` }, h('summary', { textContent: `${j.lastOk ? '✓' : '⚠'} Last run ${formatWhen(j.lastRun)}` }), h('p', { textContent: j.lastResult || '(still running or no report)' }))
+    : '';
+  return h(
+    'li',
+    { className: `routine${j.enabled ? '' : ' paused'}` },
+    h('label', { className: 'switch small' }, on, h('span')),
+    h('div', { className: 'what' }, h('b', { textContent: j.name }), h('div', { className: 'meta', textContent: meta }), h('div', { className: 'prompt', textContent: j.prompt }), last),
+    h('div', { className: 'routine-actions' }, run, del),
+  );
+}
+
 async function main() {
   planner = await getPlanner();
   app.append(
-    h('header', {}, h('img', { src: '/icon.png', alt: '' }), h('div', {}, h('h1', { textContent: 'Planner' }), h('p', { textContent: 'To-dos, reminders and timers. She tells you when something is due.' }))),
+    h('header', {}, h('img', { src: '/icon.png', alt: '' }), h('div', {}, h('h1', { textContent: 'Planner' }), h('p', { textContent: 'To-dos, reminders, timers and routines. She tells you when something is due.' }))),
     tabs,
     body,
   );
   render();
   onPlannerChanged((p) => {
     planner = p;
-    if (!(document.activeElement instanceof HTMLInputElement)) render();
-    else render();
+    // Typing in the to-do / reminder inputs: those views are rebuilt, the routine form is not.
+    render();
   });
   if (inTauri) void listen<string>('planner-tab', (e) => {
     tab = e.payload as Tab;

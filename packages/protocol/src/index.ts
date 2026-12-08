@@ -28,9 +28,12 @@ export type ToUi =
   | ToUiVoice
   | { type: 'sessions'; items: SessionItem[] }
   /** The earlier messages of a session, for the panel (oldest first). */
-  | { type: 'history'; sessionId: string; items: HistoryItem[] };
+  | { type: 'history'; sessionId: string; items: HistoryItem[] }
+  /** A routine (scheduled job) started / finished; `text` is her short report. */
+  | { type: 'job-started'; id: string }
+  | { type: 'job-result'; id: string; ok: boolean; text: string; durationMs?: number; costUsd?: number };
 
-export type PlannerOp = 'list' | 'add_todo' | 'complete_todo' | 'add_reminder';
+export type PlannerOp = 'list' | 'add_todo' | 'complete_todo' | 'add_reminder' | 'list_jobs' | 'add_job' | 'remove_job' | 'run_job';
 /** The assistant moving her own body: see packages/agent/src/avatar.ts. */
 export type AvatarOp = 'state' | 'emote' | 'action' | 'mode';
 
@@ -176,4 +179,9 @@ export type ToAgent =
   /** Say this (reminders, greetings, voice preview); not sent to the assistant. */
   | { type: 'say'; text: string; voice?: number }
   /** A window that just opened (the chat window) asks for the current status and open permission cards. */
-  | { type: 'status-query' };
+  | { type: 'status-query' }
+  /**
+   * Run a routine now, in a session of its own (not the conversation). Nobody is there to
+   * approve tools: anything that would ask is refused. The shell adds secrets to `config`.
+   */
+  | { type: 'job'; id: string; name: string; prompt: string; config: AgentConfig };

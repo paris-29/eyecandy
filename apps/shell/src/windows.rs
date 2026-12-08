@@ -304,7 +304,7 @@ pub async fn open_setup(app: AppHandle, mode: Option<String>) {
 
 #[tauri::command]
 pub async fn open_planner(app: AppHandle, tab: Option<String>) {
-    let tab = tab.filter(|t| matches!(t.as_str(), "todo" | "reminders" | "timer")).unwrap_or_else(|| "todo".into());
+    let tab = tab.filter(|t| matches!(t.as_str(), "todo" | "reminders" | "timer" | "routines")).unwrap_or_else(|| "todo".into());
     if let Some(w) = app.get_webview_window(PLANNER) {
         let _ = w.emit("planner-tab", &tab);
         let _ = w.show();

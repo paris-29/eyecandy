@@ -262,6 +262,10 @@ ${memory.prompt()}
 - For reminders, alarms, timers and to-dos use the planner tools (list, add_todo,
   complete_todo, add_reminder). The user sees them in Eyecandy's Planner and you will
   announce them when they are due. Never use sleep, cron or background shell timers for this.
+- For work that should happen on a schedule (every morning, every 2 hours, once later), add a
+  routine with \`planner.add_job\`: at its time you run its prompt on your own and report back.
+  Routines cannot ask for permissions, so write prompts that need only reading, searching and
+  your own tools (or tell the user what to allow in Access settings).
 
 ## Desktop
 - The desktop tools (screenshot, click, type_text, press_keys, list_windows, focus_window,
@@ -567,6 +571,84 @@ function handle(m: SDKMessage, text: Map<number, string>, tools: Map<string, str
   }
 }
 
+// ---- routines (scheduled jobs) ----------------------------------------------------------
+/** Routines running now (by id): one at a time each, and never more than three at once. */
+const jobsRunning = new Map<string, Query>();
+
+/** Permissions for a routine: nobody is there to approve, so anything that would ask is refused. */
+function jobCanUseTool(c: AgentConfig) {
+  return async (toolName: string, input: Record<string, unknown>): Promise<PermissionResult> => {
+    const bare = toolName.replace(/^mcp__desktop__/, '');
+    if (toolName.startsWith('mcp__desktop__') && DESKTOP_INPUT_TOOLS.has(bare)) {
+      return { behavior: 'deny', message: 'Routines run while the user may be away: no clicking or typing on their desktop.' };
+    }
+    // Her body and mode stay hers to change only in a conversation.
+    if (toolName === 'mcp__avatar__mode') return { behavior: 'deny', message: 'Not during a routine.' };
+    const rule = policyFor(c, toolName);
+    if (rule === 'never') return { behavior: 'deny', message: 'The user does not allow this in Eyecandy (Access settings).' };
+    if (rule === 'allow' || (rule === null && AUTO_ALLOW.has(toolName))) return { behavior: 'allow', updatedInput: input };
+    return {
+      behavior: 'deny',
+      message:
+        'This is a scheduled routine and nobody is there to approve this tool. Do the job without it if you can; otherwise say in your report exactly what you would need permission for.',
+    };
+  };
+}
+
+async function runJob(msg: { id: string; name: string; prompt: string; config: AgentConfig }) {
+  if (jobsRunning.has(msg.id)) return send({ type: 'job-result', id: msg.id, ok: false, text: 'Still running from last time.' });
+  if (jobsRunning.size >= 3) return send({ type: 'job-result', id: msg.id, ok: false, text: 'Three routines are already running; skipped this one.' });
+  const c = msg.config;
+  send({ type: 'job-started', id: msg.id });
+  const started = Date.now();
+  const note = `
+## This turn is a routine
+The user scheduled this in Eyecandy's Planner (routine "${msg.name}"). They may not be at the
+computer: nobody can approve tools now, so tools that would ask are refused. Do the job, then
+end with a short report for them: two or three sentences, plain words (it is shown in a bubble
+and may be read aloud), the result first. If something could not be done, say what and why.`;
+  const q = query({
+    prompt: withContext(`[routine: ${msg.name}]\n${msg.prompt}`),
+    options: {
+      cwd: c.cwd || homedir(),
+      model: c.model || undefined,
+      permissionMode: 'default',
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: harnessPrompt(c) + note },
+      env: providerEnv(c),
+      mcpServers: mcpServers(c),
+      disallowedTools: c.tools && !c.tools.web ? ['WebSearch', 'WebFetch'] : [],
+      canUseTool: jobCanUseTool(c),
+      maxTurns: 40,
+      stderr: (line: string) => process.stderr.write(`[routine] ${line}`),
+    },
+  });
+  jobsRunning.set(msg.id, q);
+  let report = '';
+  let ok = false;
+  let costUsd: number | undefined;
+  try {
+    for await (const m of q as AsyncIterable<SDKMessage>) {
+      if (m.type === 'assistant' && !m.parent_tool_use_id) {
+        const t = m.message.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('\n').trim();
+        if (t) report = t;
+      } else if (m.type === 'result') {
+        ok = m.subtype === 'success' && !m.is_error;
+        costUsd = m.total_cost_usd;
+        if (m.subtype === 'success' && m.result?.trim()) report = m.result.trim();
+        else if (!ok) report = report || `It stopped early (${m.subtype}).`;
+      }
+    }
+  } catch (err) {
+    ok = false;
+    report = `It failed: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    jobsRunning.delete(msg.id);
+  }
+  const tag = report.match(TAG)?.[1]?.toLowerCase();
+  send({ type: 'job-result', id: msg.id, ok, text: report.replace(TAG, '').trim() || (ok ? 'Done.' : 'It did not finish.'), durationMs: Date.now() - started, costUsd });
+  if (tag && tag !== 'neutral') send({ type: 'emote', tag });
+}
+
 // ---- stdin: messages from the UI -----------------------------------------------------
 const rl = createInterface({ input: process.stdin });
 rl.on('line', (line) => {
@@ -646,6 +728,9 @@ rl.on('line', (line) => {
       return;
     case 'permission-reply':
       answerPermission(msg.id, msg.decision);
+      return;
+    case 'job':
+      void runJob(msg);
       return;
     case 'status-query':
       send(lastStatus);
