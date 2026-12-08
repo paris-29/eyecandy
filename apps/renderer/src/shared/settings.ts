@@ -66,6 +66,8 @@ export interface Settings {
   speakReplies: boolean;
   /** Mic switch off: closed except for an explicit Talk (one request). */
   micMuted: boolean;
+  /** She strikes poses that fit her mood (peace sign, arms crossed...). */
+  moodPoses: boolean;
   /** Chat mode opens the chat in its own window, and she sits on top of it. */
   chatWindow: boolean;
   chatCollapsed: boolean;
@@ -118,6 +120,7 @@ export const DEFAULTS: Settings = {
   voiceConversation: true,
   speakReplies: false,
   micMuted: false,
+  moodPoses: true,
   chatWindow: true,
   chatCollapsed: false,
   music: true,

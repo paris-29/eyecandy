@@ -7,6 +7,7 @@ import { ArmIK } from './avatar/ik';
 import { Sit } from './avatar/sit';
 import { Reach } from './avatar/reach';
 import { Emotions, EMOTIONS, type EmotionTag } from './avatar/emotions';
+import { EMOTION_FOR_POSE, MoodPoses, POSE_FOR_EMOTION, type MoodPose } from './avatar/moodPoses';
 import { Mood } from './avatar/mood';
 import { createLookAt } from './avatar/lookAt';
 import { createHitTester } from './avatar/hit';
@@ -101,6 +102,8 @@ interface Avatar {
   cards: HoloCards;
   phones: Headphones;
   antics: Antics;
+  /** Mood poses: peace sign, cheer, arms crossed... held for a few seconds. */
+  poses: MoodPoses;
   look: ReturnType<typeof createLookAt>;
   hits: ReturnType<typeof createHitTester>;
   reactions: Reactions;
@@ -245,6 +248,7 @@ async function mount(model: ModelRef, greet = true) {
     typing: new Typing(ik),
     life: new CodingLife(ik, face, emotions, reactions),
     cloth: new ClothCalm(vrm),
+    poses: new MoodPoses(ik),
     cards: new HoloCards(popper, ik, camera),
     antics: new Antics({
       hearts: () => avatar && effects.hearts((({ x, y }) => ({ x, y: y + 30 }))(headOnScreen(avatar))),
@@ -366,7 +370,19 @@ function emote(tag: EmotionTag, intensity = 1) {
   const a = avatar;
   if (!a || !EMOTIONS.includes(tag)) return;
   a.emotions.show(tag, nowS(), Math.min(1, Math.max(0, intensity)));
+  // A clear feeling comes with a matching pose (a peace sign, arms crossed...).
+  const kind = POSE_FOR_EMOTION[tag];
+  if (kind && intensity >= 0.6) strikePose(kind, 2.5 + 2 * intensity);
   touched();
+}
+/** Strikes a mood pose if her body is free for it; false when it does not fit right now. */
+function strikePose(kind: MoodPose, hold = 4): boolean {
+  const a = avatar;
+  if (!a || !settings.moodPoses) return false;
+  if (codingOn || a.grab.held || peek || stroll.walking || a.antics.handsBusy.left || a.antics.handsBusy.right) return false;
+  if (!MoodPoses.fits(kind, a.sit.sitting || lounging)) return false;
+  a.poses.strike(kind, nowS(), hold);
+  return true;
 }
 shell.listen<{ tag: EmotionTag; intensity?: number }>('avatar-emote', (p) => emote(p.tag, p.intensity));
 
@@ -871,6 +887,18 @@ async function answerAvatar(reqId: string, op: string, args: Record<string, unkn
         else a.antics.play(antic[act], now);
       }
       else if (stance[act]) a.idle.setStance(stance[act], now);
+      else if (act.startsWith('strike_')) {
+        const strike: Record<string, MoodPose> = {
+          strike_peace_sign: 'peace', strike_cheer: 'cheer', strike_bashful: 'shy', strike_hands_behind_head: 'behindHead',
+          strike_hands_on_hips: 'hipsBoth', strike_arms_crossed_pout: 'pout', strike_thinker: 'thinker', strike_rub_eyes: 'rubEyes',
+          strike_hug_self: 'hug', strike_gasp: 'cheeks', strike_head_scratch: 'scratch', strike_slouch: 'lean',
+        };
+        const kind = strike[act];
+        if (!kind) throw new Error(`Unknown action ${act}.`);
+        if (!settings.moodPoses) result = 'Mood poses are turned off in Settings.';
+        else if (!strikePose(kind, 4)) result = codingOn ? 'Not at your coding desk (your hands are on the keyboard).' : 'That pose does not fit right now (sitting, walking, hidden or busy).';
+        else a.emotions.show(EMOTION_FOR_POSE[kind], now, 0.7, 4);
+      }
       else if (act === 'sit') {
         if (codingOn) result = 'You are already in your chair.';
         else if (!(await sitDown('below'))) result = 'There is nowhere to sit right here.';
@@ -1850,6 +1878,12 @@ async function start() {
     // `&emote=tag` shows an emotion at the start of the demo.
     const em = q.get('emote') as EmotionTag | null;
     if (em) avatar.emotions.show(em, 100);
+    // `&pose=peace|cheer|...` strikes a mood pose (with its face) at the start.
+    const mp = q.get('pose') as MoodPose | null;
+    if (mp) {
+      avatar.poses.strike(mp, 100, 30);
+      avatar.emotions.show(EMOTION_FOR_POSE[mp], 100, 0.8, 30);
+    }
     runDemo(avatar, () => renderer.setAnimationLoop(null), frame);
     if (q.has('cardlog')) {
       const cs = (avatar.cards as unknown as { cards: Array<{ mesh: THREE.Mesh }> }).cards;
@@ -1957,7 +1991,14 @@ function frame(now: number, dt: number) {
   const idleFor = performance.now() / 1000 - lastInteraction;
   if (a.reach.holding) a.mood.holdingCursor(dt);
   a.mood.update(now, dt, idleFor, a.face, a.emotions, a.grab.held || a.reactions.isBusy());
-  a.reach.update(now, dt, a.pose, cursorInFront(a), settings.reachCursor && !a.grab.held && !codingOn);
+  // Mood poses: struck with strong feelings, or now and then from her mood when left alone.
+  const seatedNow = a.sit.sitting || lounging;
+  if (settings.moodPoses && !DEMO && !codingOn && !peek && !stroll.walking && !a.grab.held && !a.reactions.isBusy() && !player.speaking && !attentive() && !a.phones.handsBusy && !a.antics.handsBusy.left && !a.antics.handsBusy.right && idleFor > 20) {
+    a.poses.maybeFromMood(now, a.mood, character.behaviour.energy, a.emotions.current === null, seatedNow);
+  }
+  if (a.grab.held || peek || codingOn || stroll.walking) a.poses.stop();
+  a.poses.update(now, a.pose, a.face, a.reactions.isBusy() || attentive() ? 0 : 1, seatedNow);
+  a.reach.update(now, dt, a.pose, cursorInFront(a), settings.reachCursor && !a.grab.held && !codingOn && !a.poses.handsBusy);
   // Talking: the mouth follows her voice (how loud = how open; the spectrum picks the
   // shape), with the small head movements people make while speaking.
   const mouth = player.mouth(dt);
@@ -1983,14 +2024,14 @@ function frame(now: number, dt: number) {
   a.phones.setAccent(character.couchColor);
   a.phones.setWanted(musicOn());
   a.phones.update(now, dt, a.pose, a.ik, a.face, {
-    free: !a.grab.held && !a.reactions.isBusy() && !attentive() && !a.reach.holding,
+    free: !a.grab.held && !a.reactions.isBusy() && !attentive() && !a.reach.holding && !a.poses.handsBusy,
     seated: a.sit.seated > 0.5 || codingOn,
     talking: player.speaking || attentive(),
     beat: BEAT,
   });
   // Cute antics: now and then on her own when nothing else is going on.
   const quiet =
-    !DEMO && !a.grab.held && !peek && !a.reactions.isBusy() && !attentive() && !player.speaking && !stroll.walking && !a.phones.handsBusy &&
+    !DEMO && !a.grab.held && !peek && !a.reactions.isBusy() && !attentive() && !player.speaking && !stroll.walking && !a.phones.handsBusy && !a.poses.handsBusy &&
     !(codingOn && (agentState === 'thinking' || agentState === 'working' || agentState === 'waiting')) && !radial.isOpen();
   a.antics.maybeStart(now, character.behaviour.energy, quiet, !a.sit.sitting && !codingOn && !lounging);
   if (a.grab.held || peek) a.antics.stop();

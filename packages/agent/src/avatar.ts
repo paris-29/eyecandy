@@ -19,6 +19,10 @@ export const ACTIONS = [
   'blow_kiss', 'hum', 'peekaboo', 'dance', 'sneeze',
   'sit', 'stand', 'lounge', 'hide', 'come_out', 'walk_left', 'walk_right',
   'pose_relaxed', 'pose_hands_folded', 'pose_hands_behind', 'pose_hand_on_hip', 'pose_arms_crossed',
+  // Mood poses: held for a few seconds (apps/renderer/src/avatar/moodPoses.ts).
+  'strike_peace_sign', 'strike_cheer', 'strike_bashful', 'strike_hands_behind_head', 'strike_hands_on_hips',
+  'strike_arms_crossed_pout', 'strike_thinker', 'strike_rub_eyes', 'strike_hug_self', 'strike_gasp',
+  'strike_head_scratch', 'strike_slouch',
 ] as const;
 
 export function avatarServer(request: AvatarRequest) {
@@ -39,7 +43,7 @@ export function avatarServer(request: AvatarRequest) {
       ),
       tool(
         'action',
-        'Do something with your body: wave, nod, hearts or sparkle around you, small fidgets (look_around, tilt_head, stretch, bounce, yawn, touch_hair), cute antics (blow_kiss, hum a tune, peekaboo, a little dance, sneeze), sit / stand / lounge on your couch, hide at the nearest screen edge (peeking) or come_out, take a short walk left or right, or change your standing pose.',
+        'Do something with your body: wave, nod, hearts or sparkle around you, small fidgets (look_around, tilt_head, stretch, bounce, yawn, touch_hair), cute antics (blow_kiss, hum a tune, peekaboo, a little dance, sneeze), sit / stand / lounge on your couch, hide at the nearest screen edge (peeking) or come_out, take a short walk left or right, change your standing pose, or strike a mood pose for a few seconds (peace sign, cheer, bashful, hands behind head, hands on hips, arms crossed pout, thinker, rub eyes, hug self, gasp, head scratch, slouch). Strong feelings you show already come with a matching pose, so you rarely need these.',
         { action: z.enum(ACTIONS) },
         async (a) => text(await request('action', a)),
       ),

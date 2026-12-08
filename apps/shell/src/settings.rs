@@ -151,6 +151,8 @@ pub struct Settings {
     /// Mic switch off: the mic stays closed (no wake word, no listening after answers);
     /// only an explicit Talk opens it for one request.
     pub mic_muted: bool,
+    /// She strikes poses that fit her mood (peace sign, arms crossed...).
+    pub mood_poses: bool,
     /// Chat mode opens the chat in its own window, and she sits on top of it.
     pub chat_window: bool,
     /// The chat panel is hidden (coding/chat mode stays on; the window narrows).
@@ -225,6 +227,7 @@ impl Default for Settings {
             voice_conversation: true,
             speak_replies: false,
             mic_muted: false,
+            mood_poses: true,
             chat_window: true,
             chat_collapsed: false,
             music: true,
