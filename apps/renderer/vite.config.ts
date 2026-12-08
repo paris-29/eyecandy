@@ -19,6 +19,8 @@ export default defineConfig({
         main: resolve(import.meta.dirname, 'index.html'),
         settings: resolve(import.meta.dirname, 'settings.html'),
         planner: resolve(import.meta.dirname, 'planner.html'),
+        setup: resolve(import.meta.dirname, 'setup.html'),
+        chat: resolve(import.meta.dirname, 'chat.html'),
       },
     },
   },

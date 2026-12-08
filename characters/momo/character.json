@@ -8,6 +8,10 @@
   },
   "placeholder": "models/seed-san.vrm",
   "couchColor": "#e0a33a",
+  "voice": {
+    "id": 2,
+    "speed": 1.05
+  },
   "behaviour": {
     "energy": 0.85,
     "expressiveness": 1,

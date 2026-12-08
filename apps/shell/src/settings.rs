@@ -15,6 +15,108 @@ pub const APP_ID: &str = "dev.eyecandy.app";
 /// Eyecandy's own default character (characters/nyx).
 pub const DEFAULT_CHARACTER: &str = "nyx";
 
+/// A saved setup: who she is (character), her brain (provider + model) and extra
+/// instructions. Switching profiles copies these into the live fields below. API keys are
+/// not here: they live in secrets.json (see secrets.rs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub character: String,
+    /// "claude" (Claude Code login), "anthropic" (API key) or "custom" (an
+    /// Anthropic-compatible endpoint: Ollama, LM Studio, a gateway).
+    pub provider: String,
+    pub base_url: String,
+    pub model: String,
+    pub system_prompt: String,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            id: "default".into(),
+            name: "Default".into(),
+            character: DEFAULT_CHARACTER.into(),
+            provider: "claude".into(),
+            base_url: String::new(),
+            model: String::new(),
+            system_prompt: String::new(),
+        }
+    }
+}
+
+/// A connector: an MCP server she can use (besides her built-in ones). Its secret
+/// environment variables / headers live in secrets.json under `mcp:<id>`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct McpServer {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    /// "stdio" (a command), "http" or "sse" (a URL).
+    pub kind: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub url: String,
+    /// "ask" (each call asks), "allow" or "never".
+    pub policy: String,
+}
+
+impl Default for McpServer {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            kind: "stdio".into(),
+            command: String::new(),
+            args: Vec::new(),
+            url: String::new(),
+            policy: "ask".into(),
+        }
+    }
+}
+
+/// Her built-in tool sets, each can be switched off.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Tools {
+    pub desktop: bool,
+    pub planner: bool,
+    pub avatar: bool,
+    pub memory: bool,
+    pub web: bool,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self { desktop: true, planner: true, avatar: true, memory: true, web: true }
+    }
+}
+
+/// What she may do without asking: "ask", "allow" or "never" per kind of action.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Access {
+    /// Shell commands (Bash).
+    pub commands: String,
+    /// Writing and editing files.
+    pub edits: String,
+    /// Web search and fetching pages.
+    pub web: String,
+    /// Looking at the screen (screenshots, window list).
+    pub screen: String,
+    /// Clicking, typing, opening apps (also needs `desktop_control`).
+    pub desktop: String,
+}
+
+impl Default for Access {
+    fn default() -> Self {
+        Self { commands: "ask".into(), edits: "ask".into(), web: "allow".into(), screen: "ask".into(), desktop: "ask".into() }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -38,14 +140,53 @@ pub struct Settings {
     pub coding_mode: bool,
     /// Chat mode: a compact chat panel beside her, no desk (widens the window).
     pub chat_mode: bool,
+    /// Voice: talk to her and hear her answer (offline speech models).
+    pub voice_enabled: bool,
+    /// Mic open all the time for "Hey <name>".
+    pub wake_word: bool,
+    /// After she answers out loud, keep listening so you can just reply.
+    pub voice_conversation: bool,
+    /// Also read answers to typed messages aloud.
+    pub speak_replies: bool,
+    /// Chat mode opens the chat in its own window, and she sits on top of it.
+    pub chat_window: bool,
+    /// The chat panel is hidden (coding/chat mode stays on; the window narrows).
+    pub chat_collapsed: bool,
+    /// She puts headphones on and grooves while you play music (MPRIS players).
+    pub music: bool,
+    /// She nudges you to take breaks, drink water and sleep.
+    pub care: bool,
+    /// Now and then she starts a conversation herself (uses the assistant).
+    pub talks_first: bool,
+    /// Now and then she walks off a screen side for a while and comes back.
+    pub wanders: bool,
+    /// She jumps onto a nearby window's top edge by herself and sits there.
+    pub hops: bool,
     /// She walks around the screen now and then when idle.
     pub stroll: bool,
-    /// Worn while the assistant works: "headband" or "none".
-    pub focus_gear: String,
     /// Working folder for the assistant (files, commands). Empty = home.
     pub agent_cwd: String,
     /// Model id for the assistant; empty = Claude Code's default.
     pub agent_model: String,
+    /// The live brain (copied from the active profile): "claude" | "anthropic" | "custom".
+    pub provider: String,
+    /// Endpoint for "custom" (e.g. http://localhost:11434 for Ollama).
+    pub provider_url: String,
+    /// Extra instructions for her, from the active profile.
+    pub system_prompt: String,
+    /// Saved setups and the one in use.
+    pub profiles: Vec<Profile>,
+    pub active_profile: String,
+    /// Start Eyecandy when you log in.
+    pub autostart: bool,
+    /// Connectors (MCP servers) she can use.
+    pub mcp_servers: Vec<McpServer>,
+    pub tools: Tools,
+    pub access: Access,
+    /// Extra names that wake her ("Hey <name>"), besides her own.
+    pub wake_names: Vec<String>,
+    /// The first-run setup was completed (or skipped).
+    pub setup_done: bool,
     /// The assistant may click and type on the desktop (each action still asks).
     pub desktop_control: bool,
     /// Claude Code session to continue after a restart.
@@ -76,10 +217,31 @@ impl Default for Settings {
             reach_cursor: true,
             coding_mode: false,
             chat_mode: false,
+            voice_enabled: false,
+            wake_word: false,
+            voice_conversation: true,
+            speak_replies: false,
+            chat_window: true,
+            chat_collapsed: false,
+            music: true,
+            care: true,
+            talks_first: true,
+            wanders: true,
+            hops: true,
             stroll: true,
-            focus_gear: "headband".into(),
             agent_cwd: String::new(),
             agent_model: String::new(),
+            provider: "claude".into(),
+            provider_url: String::new(),
+            system_prompt: String::new(),
+            profiles: Vec::new(),
+            active_profile: "default".into(),
+            autostart: false,
+            mcp_servers: Vec::new(),
+            tools: Tools::default(),
+            access: Access::default(),
+            wake_names: Vec::new(),
+            setup_done: false,
             desktop_control: false,
             agent_session: None,
             side_table: false,
@@ -94,16 +256,45 @@ impl Default for Settings {
 
 impl Settings {
     fn sanitize(mut self) -> Self {
+        let policy = |p: &str| if matches!(p, "allow" | "never") { p.to_string() } else { "ask".to_string() };
+        for a in [&mut self.access.commands, &mut self.access.edits, &mut self.access.web, &mut self.access.screen, &mut self.access.desktop] {
+            *a = policy(a);
+        }
+        for m in &mut self.mcp_servers {
+            m.policy = policy(&m.policy);
+            if !matches!(m.kind.as_str(), "http" | "sse") {
+                m.kind = "stdio".into();
+            }
+        }
+        self.mcp_servers.retain(|m| crate::characters::valid_id(&m.id));
+        self.wake_names.retain(|n| !n.trim().is_empty());
+        self.wake_names.truncate(6);
+        let provider = |p: &str| if matches!(p, "anthropic" | "custom") { p.to_string() } else { "claude".to_string() };
+        self.provider = provider(&self.provider);
+        for p in &mut self.profiles {
+            p.provider = provider(&p.provider);
+            if !crate::characters::valid_id(&p.character) {
+                p.character = DEFAULT_CHARACTER.into();
+            }
+        }
+        self.profiles.retain(|p| crate::characters::valid_id(&p.id));
+        // There is always at least the profile in use.
+        if self.profiles.is_empty() {
+            self.profiles.push(Profile {
+                character: self.character.clone(),
+                model: self.agent_model.clone(),
+                ..Profile::default()
+            });
+        }
+        if !self.profiles.iter().any(|p| p.id == self.active_profile) {
+            self.active_profile = self.profiles[0].id.clone();
+        }
         if !crate::characters::valid_id(&self.character) {
             self.character = DEFAULT_CHARACTER.into();
         }
         self.scale = self.scale.clamp(0.5, 2.0);
         self.swing = self.swing.clamp(0.0, 2.0);
         self.fps = if self.fps >= 45 { 60 } else { 30 };
-        // "visor" was removed; anything unknown becomes the headband.
-        if self.focus_gear != "none" {
-            self.focus_gear = "headband".into();
-        }
         if self.gpu != "nvidia" {
             self.gpu = "integrated".into();
         }

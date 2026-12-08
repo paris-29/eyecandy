@@ -40,6 +40,14 @@ export function createBubble(root: HTMLElement) {
       show('', 'say', Math.min(9, 3 + short.length / 18));
       el.appendChild(span);
     },
+    /** "Listening…" while the mic waits for what you say. */
+    listen() {
+      mode = 'say';
+      const span = document.createElement('span');
+      span.textContent = 'Listening…';
+      show('', 'say listen', 9);
+      el.appendChild(span);
+    },
     alert(text = '!') {
       mode = 'alert';
       const span = document.createElement('span');

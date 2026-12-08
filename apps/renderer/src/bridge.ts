@@ -3,6 +3,22 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
+/** Her window and its monitor (and the monitor's work area, without bars), layout px. */
+export interface Geometry {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  monX: number;
+  monY: number;
+  monW: number;
+  monH: number;
+  workX: number;
+  workY: number;
+  workW: number;
+  workH: number;
+}
+
 export const inTauri = '__TAURI_INTERNALS__' in window;
 
 /** Cursor position relative to this window's top-left, in CSS pixels. May lie outside the window. */
@@ -30,6 +46,12 @@ export function startWindowDrag(): boolean {
 }
 
 export const shell = {
+  /** Window top edges on this workspace she could jump onto (Hyprland). */
+  perchTargets: () => (inTauri ? invoke<{ address: string; x: number; top: number; w: number; chat: boolean }[]>('perch_targets') : Promise.resolve([])),
+  /** The chat in its own window: left edge `x`, standing on the ground at `y` (her feet), layout px. */
+  openChat: (x: number, y: number) => (inTauri ? invoke('open_chat', { x, y }) : Promise.resolve()),
+  closeChat: () => (inTauri ? invoke('close_chat') : Promise.resolve()),
+  raiseChat: () => (inTauri ? invoke('raise_chat') : Promise.resolve()),
   openSettings: () => (inTauri ? invoke('open_settings') : Promise.resolve()),
   quit: () => (inTauri ? invoke('quit_app') : Promise.resolve()),
   hide: () => (inTauri ? invoke('hide_avatar') : Promise.resolve()),
@@ -43,7 +65,7 @@ export const shell = {
   /** Window rect + monitor rect in layout px (null outside Tauri or if unknown). */
   geometry: () =>
     inTauri
-      ? invoke<{ x: number; y: number; w: number; h: number; monX: number; monY: number; monW: number; monH: number } | null>('avatar_geometry')
+      ? invoke<Geometry | null>('avatar_geometry')
       : Promise.resolve(null),
   moveTo: (x: number, y: number) => (inTauri ? invoke('avatar_move_to', { x, y }) : Promise.resolve()),
   emit: (event: string, payload?: unknown) => (inTauri ? emit(event, payload) : Promise.resolve()),

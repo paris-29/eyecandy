@@ -1,14 +1,26 @@
 import './settings.css';
 import { invoke } from '@tauri-apps/api/core';
 import { inTauri, shell, suppressNativeContextMenu } from '../bridge';
-import { getSettings, onSettingsChanged, updateSettings, type Settings } from '../shared/settings';
+import {
+  deleteProfile,
+  getSettings,
+  hasApiKey,
+  onSettingsChanged,
+  openSetup,
+  saveProfile,
+  secretNames,
+  setSecret,
+  setApiKey,
+  switchProfile,
+  updateSettings,
+  type Profile,
+  type Settings,
+} from '../shared/settings';
 import {
   BUILTINS,
   deleteCharacter,
   findCharacter,
   listCharacters,
-  newId,
-  normalize,
   onCharactersChanged,
   saveCharacter,
   type Behaviour,
@@ -17,6 +29,9 @@ import {
   type ModelRef,
 } from '../shared/characters';
 import type { ModelInfo } from '../shared/modelInfo';
+import { onAgent, sendToAgent } from '../agent/client';
+import { VOICES, voiceLabel } from '../shared/voices';
+import { aboutPage, accessPage, connectorsPage, homePage, memoryPage, type Ctx } from './pages';
 
 suppressNativeContextMenu();
 
@@ -147,7 +162,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 // ---- character picker ---------------------------------------------------------------
 const charSelect = h('select');
 charSelect.setAttribute('aria-label', 'Character');
-const newBtn = h('button', { type: 'button', textContent: 'New' });
+const newBtn = h('button', { type: 'button', textContent: 'New…' });
 const resetBtn = h('button', { type: 'button', className: 'danger' });
 const title = h('h1');
 const tagline = h('p');
@@ -173,20 +188,8 @@ refreshers.push(() => {
 });
 
 charSelect.addEventListener('change', () => void save({ character: charSelect.value }));
-newBtn.addEventListener('click', async () => {
-  const name = 'New character';
-  const c = normalize(
-    { ...structuredClone(current), id: newId(name, characters.map((x) => x.id)), name, tagline: '' },
-    { builtin: false },
-  );
-  try {
-    await saveCharacter(c);
-    await save({ character: c.id });
-    setStatus(`Created "${name}" from ${current.name}. Rename it and give it a model and personality.`);
-  } catch (e) {
-    fail('Could not create character')(e);
-  }
-});
+// New: the character creator (model, name, personality, voice, colour in one page).
+newBtn.addEventListener('click', () => void openSetup('character'));
 resetBtn.addEventListener('click', async () => {
   const c = current;
   const question = c.builtin
@@ -355,6 +358,115 @@ async function setupGpu() {
   refresh();
 }
 
+// ---- profiles ---------------------------------------------------------------------------------
+/** The profile in use (a default one before any is saved). */
+const active = (): Profile =>
+  settings.profiles.find((p) => p.id === settings.activeProfile) ??
+  settings.profiles[0] ?? {
+    id: settings.activeProfile || 'default',
+    name: 'Default',
+    character: settings.character,
+    provider: settings.provider,
+    baseUrl: settings.providerUrl,
+    model: settings.agentModel,
+    systemPrompt: settings.systemPrompt,
+  };
+async function editProfile(patch: Partial<Profile>) {
+  const p = active();
+  if (!p) return;
+  settings = await saveProfile(settings, { ...p, ...patch });
+}
+const profileList = h('div', { className: 'profile-list' });
+refreshers.push(() => {
+  profileList.replaceChildren(
+    ...settings.profiles.map((p) => {
+      const brain = p.provider === 'claude' ? 'Claude Code' : p.provider === 'anthropic' ? 'API key' : `Local · ${p.model || '?'}`;
+      const on = p.id === settings.activeProfile;
+      const use = h('button', { type: 'button', textContent: on ? 'In use' : 'Use', disabled: on });
+      use.addEventListener('click', () => void switchProfile(settings, p.id).then((s) => (settings = s)));
+      const del = h('button', { type: 'button', textContent: 'Delete', disabled: settings.profiles.length < 2 });
+      del.addEventListener('click', () => {
+        if (del.dataset.armed) void deleteProfile(settings, p.id).then((s) => (settings = s));
+        else {
+          del.dataset.armed = '1';
+          del.textContent = 'Sure?';
+        }
+      });
+      const charName = characters.find((c) => c.id === p.character)?.name ?? p.character;
+      const r = row(p.name, `${charName} · ${brain}`, h('span', { className: 'row-control' }, use, del));
+      r.classList.toggle('active-profile', on);
+      return r;
+    }),
+  );
+});
+const providerUrl = h('input', { type: 'text', placeholder: 'http://localhost:11434', spellcheck: false });
+providerUrl.addEventListener('change', () => void editProfile({ baseUrl: providerUrl.value.trim() }));
+const providerUrlRow = row('Server', 'Where the local or custom model server runs (Ollama: localhost:11434, LM Studio: localhost:1234).', providerUrl);
+const keyInput = h('input', { type: 'password', placeholder: 'paste to set or replace', autocomplete: 'off' });
+const keyState = h('span', { className: 'row-hint' });
+const keySave = h('button', { type: 'button', textContent: 'Save key' });
+keySave.addEventListener('click', async () => {
+  await setApiKey(active().id, keyInput.value.trim() || null);
+  keyInput.value = '';
+  await refreshKey();
+  setStatus('Key saved; she restarts her session with it.');
+  // Same config again: the shell adds the new key, the sidecar restarts the session.
+  void updateSettings({ agentSession: null });
+});
+const apiKeyRow = row('API key', 'Kept only on this computer, outside her settings. Needed for API key; optional for Local.', h('span', { className: 'row-control' }, keyInput, keySave, keyState));
+async function refreshKey() {
+  const p = active();
+  keyState.textContent = p && (await hasApiKey(p.id)) ? '✓ set' : '';
+}
+const instructions = h('textarea', { rows: 4, placeholder: 'How she should be with you in this profile (optional).' });
+instructions.addEventListener('change', () => void editProfile({ systemPrompt: instructions.value.trim() }));
+const instructionsRow = h('div', { className: 'row column' }, h('div', { className: 'row-text' }, h('div', { className: 'row-label', textContent: 'Instructions' }), h('div', { className: 'row-hint', textContent: 'Added to her character for this profile.' })), instructions);
+refreshers.push(() => {
+  const p = active();
+  if (!p) return;
+  providerUrlRow.hidden = settings.provider !== 'custom';
+  apiKeyRow.hidden = settings.provider === 'claude';
+  if (document.activeElement !== providerUrl) providerUrl.value = settings.providerUrl;
+  if (document.activeElement !== instructions) instructions.value = p.systemPrompt;
+  void refreshKey();
+});
+
+// ---- voice ----------------------------------------------------------------------------------
+const voiceStatus = h('div', { className: 'row-hint voice-status' });
+const previewBtn = h('button', { type: 'button', textContent: 'Preview' });
+previewBtn.addEventListener('click', () => {
+  if (!settings.voiceEnabled) {
+    setStatus('Turn Voice on first.');
+    return;
+  }
+  sendToAgent({ type: 'stop-speaking' }).catch(() => {});
+  sendToAgent({ type: 'say', text: `Hi, I'm ${current.name}. This is how I sound when we talk. Nice to meet you!`, voice: current.voice.id }).catch(
+    fail('Preview failed'),
+  );
+});
+const voiceSelect = h('select', { ariaLabel: 'Voice' });
+for (const v of VOICES) voiceSelect.append(h('option', { value: String(v.id), textContent: voiceLabel(v) }));
+voiceSelect.addEventListener('change', () => editCharacter((c) => (c.voice.id = Number(voiceSelect.value))));
+refreshers.push(() => (voiceSelect.value = String(current.voice.id)));
+onAgent((m) => {
+  if (m.type !== 'voice-state') return;
+  const text: Record<string, string> = {
+    off: '',
+    downloading: `${m.detail ?? 'Downloading'} ${Math.round((m.progress ?? 0) * 100)}%`,
+    loading: 'Loading voice…',
+    idle: 'Voice ready.',
+    wake: 'Voice ready, listening for the wake word.',
+    listening: 'Listening…',
+    hearing: 'Hearing you…',
+    transcribing: 'Understanding…',
+    replying: 'Thinking of an answer…',
+    speaking: 'Speaking…',
+    error: `Voice problem: ${m.detail ?? 'unknown error'}`,
+  };
+  voiceStatus.textContent = text[m.state] ?? '';
+  voiceStatus.classList.toggle('error', m.state === 'error');
+});
+
 // ---- layout ---------------------------------------------------------------------------------
 const FIDGET_LABELS: Array<[Fidget, string]> = [
   ['lookAround', 'Looks around'],
@@ -369,6 +481,141 @@ async function reloadCharacters() {
   refresh();
 }
 
+// ---- the app layout: a sidebar of pages ----------------------------------------------------
+const PAGES: { id: string; label: string; icon: string }[] = [
+  { id: 'home', label: 'Home', icon: 'M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z' },
+  { id: 'brain', label: 'Profiles & brain', icon: 'M9 3a3 3 0 00-3 3 3 3 0 00-2 5 3 3 0 002 5 3 3 0 006 1V4a3 3 0 00-3-1zm6 0a3 3 0 013 3 3 3 0 012 5 3 3 0 01-2 5 3 3 0 01-6 1' },
+  { id: 'character', label: 'Character', icon: 'M12 12a4 4 0 100-8 4 4 0 000 8zm-7 9a7 7 0 0114 0' },
+  { id: 'voice', label: 'Voice', icon: 'M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3' },
+  { id: 'connectors', label: 'Connectors', icon: 'M9 7V3m6 4V3M7 7h10v4a5 5 0 01-10 0zm5 9v5' },
+  { id: 'memory', label: 'Memory', icon: 'M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z' },
+  { id: 'access', label: 'Access', icon: 'M12 3l7 3v6c0 4-3 7.5-7 9-4-1.5-7-5-7-9V6z' },
+  { id: 'behaviour', label: 'Behaviour', icon: 'M12 21s-7-4.5-9-9c-1.5-3.5 1-7 4.5-7 2 0 3.5 1 4.5 2.5C13 6 14.5 5 16.5 5 20 5 22.5 8.5 21 12c-2 4.5-9 9-9 9z' },
+  { id: 'display', label: 'Display', icon: 'M3 5h18v11H3zM8 20h8M12 16v4' },
+  { id: 'about', label: 'About', icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zm0-11v6m0-9v.01' },
+];
+/** Which page each existing section (by its heading) belongs to. */
+const SECTION_PAGE: Record<string, string> = {
+  Character: 'character',
+  'How they act': 'character',
+  Interaction: 'behaviour',
+  Furniture: 'behaviour',
+  Voice: 'voice',
+  Profiles: 'brain',
+  'This profile': 'brain',
+  Assistant: 'brain',
+  Window: 'display',
+  Performance: 'display',
+  Debug: 'display',
+};
+let showPage: (id: string) => void = () => {};
+
+function layoutApp(parts: HTMLElement[]) {
+  const [header, ...rest] = parts;
+  const byPage = new Map<string, HTMLElement[]>(PAGES.map((p) => [p.id, []]));
+  for (const el of rest) {
+    if (el.tagName !== 'SECTION') continue;
+    const title = el.querySelector('h2')?.textContent ?? '';
+    byPage.get(SECTION_PAGE[title] ?? 'behaviour')!.push(el);
+  }
+  // Extra rows on existing pages.
+  byPage.get('brain')!.splice(2, 0, gatewaySection());
+  byPage.get('voice')!.push(wakeSection());
+  byPage.get('character')!.unshift(header);
+  const ctx: Ctx = {
+    h: h as Ctx['h'],
+    row,
+    toggle,
+    segmented,
+    save,
+    settings: () => settings,
+    character: () => current,
+    refreshers,
+    setStatus,
+    go: (id) => showPage(id),
+  };
+  byPage.set('home', homePage(ctx));
+  byPage.set('connectors', connectorsPage(ctx));
+  byPage.set('memory', memoryPage(ctx));
+  byPage.set('access', accessPage(ctx));
+  byPage.set('about', aboutPage(ctx));
+
+  const nav = h('nav', { className: 'sidebar' }, h('div', { className: 'brand' }, h('img', { src: '/icon.png', alt: '' }), h('b', { textContent: 'Eyecandy' })));
+  const content = h('div', { className: 'content' });
+  const pageTitle = h('h1', { className: 'page-title' });
+  const buttons = new Map<string, HTMLButtonElement>();
+  for (const p of PAGES) {
+    const b = h('button', { type: 'button', className: 'nav-item' });
+    b.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${p.icon}"/></svg><span></span>`;
+    b.querySelector('span')!.textContent = p.label;
+    b.addEventListener('click', () => showPage(p.id));
+    buttons.set(p.id, b);
+    nav.append(b);
+  }
+  showPage = (id) => {
+    const page = PAGES.find((p) => p.id === id) ?? PAGES[0];
+    for (const [pid, b] of buttons) b.classList.toggle('on', pid === page.id);
+    pageTitle.textContent = page.label;
+    content.replaceChildren(pageTitle, ...(byPage.get(page.id) ?? []), status);
+    content.scrollTop = 0;
+    location.hash = page.id;
+  };
+  app.classList.add('app');
+  app.replaceChildren(nav, content);
+  showPage(location.hash.slice(1) || 'home');
+}
+
+/** Gateway headers for the active profile (kept in the shell's secrets, never shown again). */
+function gatewaySection(): HTMLElement {
+  const box = h('textarea', { rows: 3, placeholder: 'x-api-key: …\nx-gateway-team: …' });
+  const state = h('span', { className: 'row-hint' });
+  const saveBtn = h('button', { type: 'button', textContent: 'Save headers' });
+  const refreshState = async () => {
+    state.textContent = (await secretNames(`headers:${settings.activeProfile}`)).length ? '✓ headers set' : '';
+  };
+  saveBtn.addEventListener('click', async () => {
+    await setSecret(`headers:${settings.activeProfile}`, box.value.trim() || null);
+    box.value = '';
+    await refreshState();
+    setStatus('Headers saved; her session restarts with them.');
+    void save({ agentSession: settings.agentSession });
+  });
+  const sec = h(
+    'section',
+    {},
+    h('h2', { textContent: 'Gateway' }),
+    h('div', { className: 'row column' }, h('div', { className: 'row-text' }, h('div', { className: 'row-label', textContent: 'Extra headers' }), h('div', { className: 'row-hint', textContent: 'For Gateway / local only: headers your gateway needs, one “Name: value” per line. Kept only on this computer. Empty + Save removes them.' })), box),
+    h('div', { className: 'form-actions' }, state, saveBtn),
+  );
+  refreshers.push(() => {
+    sec.hidden = settings.provider !== 'custom';
+    void refreshState();
+  });
+  return sec;
+}
+
+/** Extra wake names ("Hey <name>"), besides her own. */
+function wakeSection(): HTMLElement {
+  const input = h('input', { type: 'text', placeholder: 'e.g. buddy, assistant', className: 'wide' });
+  input.addEventListener('change', () => {
+    const names = input.value
+      .split(',')
+      .map((n) => n.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    void save({ wakeNames: names });
+  });
+  refreshers.push(() => {
+    if (document.activeElement !== input) input.value = settings.wakeNames.join(', ');
+  });
+  return h(
+    'section',
+    {},
+    h('h2', { textContent: 'Wake words' }),
+    row('Extra names', 'Besides her own name, these also wake her (“Hey buddy”). Comma-separated.', input),
+  );
+}
+
 async function main() {
   settings = await getSettings();
   startedGpu = settings.gpu;
@@ -377,7 +624,7 @@ async function main() {
   current = findCharacter(characters, settings.character);
 
   const b = () => current.behaviour;
-  app.append(
+  const parts: HTMLElement[] = [
     h('header', {}, h('img', { src: '/icon.png', alt: '' }), h('div', {}, title, tagline)),
     h(
       'section',
@@ -426,23 +673,85 @@ async function main() {
       toggle('Reaches for the cursor', 'Their hand reaches out when the pointer comes close, and holds it if you rest it there.', () => settings.reachCursor, (v) => void save({ reachCursor: v })),
       slider('Swing when carried', 'How much they sway while you drag them.', [0, 2, 0.1], pct, () => settings.swing, (v) => void save({ swing: v })),
       toggle('Walks around', 'Now and then they take a little walk along the screen when idle.', () => settings.stroll, (v) => void save({ stroll: v })),
+      toggle('Music', 'When you play music (any media player), they put on headphones, bob along and sing a little.', () => settings.music, (v) => void save({ music: v })),
+      toggle('Jumps onto windows', 'Now and then they hop onto the top of a window nearby and sit there (following it). They hop down when it closes or goes fullscreen.', () => settings.hops, (v) => void save({ hops: v })),
+      toggle('Wanders off', 'Now and then, when you are busy elsewhere, they walk off the side of the screen for a few minutes and come back.', () => settings.wanders, (v) => void save({ wanders: v })),
+      toggle('Takes care of you', 'Reminds you to take a break, drink water and go to sleep when it is late.', () => settings.care, (v) => void save({ care: v })),
+      toggle('Talks first', 'Now and then they start a conversation themselves (a question, a thought). Uses the assistant, so only when it is set up.', () => settings.talksFirst, (v) => void save({ talksFirst: v })),
       toggle('Lock position', 'Stops them from being picked up or moved.', () => settings.lockPosition, (v) => void save({ lockPosition: v })),
       toggle('Sit on windows', 'Drop them on the top edge of a window (or the bottom of the screen) and they sit there, riding along when the window moves. Hyprland only for now.', () => settings.perchOnWindows, (v) => void save({ perchOnWindows: v })),
     ),
     h(
       'section',
       {},
+      h('h2', { textContent: 'Voice' }),
+      toggle(
+        'Voice',
+        'Talk with them out loud and hear them answer. Speech runs offline on your computer; the first time it downloads about 460 MB of speech models.',
+        () => settings.voiceEnabled,
+        (v) => void save({ voiceEnabled: v }),
+      ),
+      voiceStatus,
+      toggle(
+        'Wake word',
+        'Keeps the microphone open and listens for "Hey <name>" (e.g. "Hey Nyx, what time is it?"). Without it, use Talk in the menu, the mic button or the T key. A red dot shows whenever the mic is open; Esc stops them talking.',
+        () => settings.wakeWord,
+        (v) => void save({ wakeWord: v }),
+      ),
+      toggle(
+        'Conversation',
+        'After they answer, they keep listening for a few seconds so you can simply reply, like a phone call. Talk over them to interrupt; say "stop" to make them stop.',
+        () => settings.voiceConversation,
+        (v) => void save({ voiceConversation: v }),
+      ),
+      toggle('Read typed replies aloud', 'Also speak the answers to messages you type (spoken questions always get spoken answers).', () => settings.speakReplies, (v) => void save({ speakReplies: v })),
+      row('Their voice', `Which voice ${'this character'} speaks with. Press Preview to hear it.`, voiceSelect),
+      slider('Speaking speed', 'Slower or quicker speech.', [0.7, 1.4, 0.05], (v) => `${v.toFixed(2)}×`, () => current.voice.speed, (v) => editCharacter((c) => (c.voice.speed = v))),
+      row('Preview', 'Hear this voice say a sample line.', previewBtn),
+    ),
+    h(
+      'section',
+      {},
+      h('h2', { textContent: 'Profiles' }),
+      profileList,
+      row('New profile', 'Another setup: its own character, brain and instructions.', h('button', { type: 'button', textContent: 'New profile…', onclick: () => void openSetup('new') })),
+    ),
+    h(
+      'section',
+      {},
+      h('h2', { textContent: 'This profile' }),
+      textField('Name', 'Shown in her menu.', 40, () => active().name, (v) => void editProfile({ name: v })),
+      segmented(
+        'Brain',
+        'Claude Code uses your Claude Code login. API key bills your Anthropic account. Gateway / local: any endpoint that speaks the Anthropic Messages API (an LLM gateway, Ollama, LM Studio).',
+        [
+          ['claude', 'Claude Code'],
+          ['anthropic', 'API key'],
+          ['custom', 'Gateway / local'],
+        ],
+        () => settings.provider,
+        (v) => void editProfile({ provider: v }),
+      ),
+      providerUrlRow,
+      textField('Model', 'Model id. Empty = the default (for Local, the server’s model name, e.g. qwen3-coder:30b).', 80, () => settings.agentModel, (v) => void editProfile({ model: v }), true),
+      apiKeyRow,
+      instructionsRow,
+    ),
+    h(
+      'section',
+      {},
       h('h2', { textContent: 'Assistant' }),
-      toggle('Coding mode', 'They sit at a holographic display where you type to them. Requests go to Claude Code, using your Claude Code login.', () => settings.codingMode, (v) => void save({ codingMode: v })),
+toggle('Chat in its own window', 'In chat mode the chat opens as a window of its own and they sit on top of it (and follow it when you move it). Off: the chat panel sits beside them.', () => settings.chatWindow, (v) => void save({ chatWindow: v })),
+            toggle('Coding mode', 'They sit at a holographic display where you type to them. Requests go to Claude Code, using your Claude Code login.', () => settings.codingMode, (v) => void save({ codingMode: v })),
       textField('Workspace folder', 'Where they read, write and run things. Empty = your home folder.', 300, () => settings.agentCwd, (v) => void save({ agentCwd: v }), true),
-      textField('Model', 'Claude model id. Empty = whatever your Claude Code uses.', 60, () => settings.agentModel, (v) => void save({ agentModel: v }), true),
-      segmented('Focus headband', 'A red headband while they work.', [['headband', 'On'], ['none', 'Off']], () => settings.focusGear, (v) => void save({ focusGear: v })),
+
       toggle(
         'Desktop control',
         'Lets them click, type and press keys on your desktop and start apps. Every action still asks you first (Allow once / for this session / Deny). Looking at the screen also asks.',
         () => settings.desktopControl,
         (v) => void save({ desktopControl: v }),
       ),
+      toggle('Start at login', 'Eyecandy starts when you log in.', () => settings.autostart, (v) => void save({ autostart: v })),
     ),
     h(
       'section',
@@ -479,7 +788,8 @@ async function main() {
         onclick: () => void shell.quit(),
       }),
     ),
-  );
+  ];
+  layoutApp(parts);
 
   onSettingsChanged((next) => {
     const switched = next.character !== settings.character;

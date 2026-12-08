@@ -46,6 +46,8 @@ export const ICONS = {
   hide: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 4l16 16',
   planner: 'M8 4h8v3H8zM6 5.5H4.5V21h15V5.5H18M8 12l2 2 4-4M8 17h8',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  mic: 'M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3',
+  history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
   close: 'M6 6l12 12M18 6L6 18',
   back: 'M15 5l-7 7 7 7',
 };
@@ -54,7 +56,7 @@ const RADIUS = 86;
 const BUTTON = 48;
 const TRACK = 30; // width of the ring track behind the buttons
 const MARGIN = RADIUS + BUTTON / 2 + 10;
-const FLICK = 28; // px from the centre before a right-button release picks an item
+const FLICK = 28; // px moved from the press before a right-button release picks an item
 const SMALL_ARC = (55 * Math.PI) / 180; // spacing for rings of 3 items or fewer
 
 const svgIcon = (path: string) =>
@@ -105,6 +107,11 @@ export function createRadial(root: HTMLElement, rootItems: () => RadialItem[], t
   let buttons: HTMLButtonElement[] = [];
   let armed: HTMLButtonElement | null = null;
   let focused = -1;
+  /**
+   * Where the right button went down. A flick is measured from here, not from the ring's
+   * centre: near the window edge the ring is pushed inward, and a plain right click
+   * (no movement) must never pick an item.
+   */
   let origin = { x: 0, y: 0 };
   let rightHeld = false;
   let readyTimer = 0;
@@ -219,7 +226,7 @@ export function createRadial(root: HTMLElement, rootItems: () => RadialItem[], t
     const cy = Math.max(MARGIN, Math.min(window.innerHeight - MARGIN, y));
     el.style.left = `${cx}px`;
     el.style.top = `${cy}px`;
-    origin = { x: cx, y: cy };
+    origin = { x, y };
     rightHeld = rightButton;
     stack = [rootItems];
     el.hidden = false;
@@ -276,7 +283,18 @@ export function createRadial(root: HTMLElement, rootItems: () => RadialItem[], t
     } else return;
     e.preventDefault();
   });
-  window.addEventListener('blur', close);
+  // Close when you go to another window, but not on a focus wobble while the pointer is
+  // still here (Hyprland can move focus around a floating XWayland window).
+  let pointerInside = true;
+  document.addEventListener('mouseout', (e) => {
+    if (!e.relatedTarget) pointerInside = false;
+  });
+  document.addEventListener('mouseover', () => (pointerInside = true));
+  window.addEventListener('blur', () => {
+    window.setTimeout(() => {
+      if (!pointerInside && !document.hasFocus()) close();
+    }, 150);
+  });
 
   return { open, close, isOpen: () => !el.hidden };
 }

@@ -15,17 +15,17 @@ import { Pose } from './avatar/pose';
 import { Reactions } from './avatar/reactions';
 import { Grab } from './avatar/grab';
 import { onCursor, onWindowMoved, shell, startWindowDrag, suppressNativeContextMenu, type CursorPos } from './bridge';
+import type { Geometry } from './bridge';
 import { createFpsMeter } from './debug/fps';
 import { setupInteraction } from './interaction';
-import { DEFAULTS, getSettings, onSettingsChanged, updateSettings, type Settings } from './shared/settings';
+import { DEFAULTS, getSettings, onSettingsChanged, switchProfile, updateSettings, type Settings } from './shared/settings';
 import { modelInfo, type ModelInfo } from './shared/modelInfo';
-import { BUILTINS, findCharacter, listCharacters, onCharactersChanged, STANCES, type Character, type ModelRef, type Stance } from './shared/characters';
+import { BUILTINS, findCharacter, listCharacters, onCharactersChanged, STANCES, type Character, type Fidget, type ModelRef, type Stance } from './shared/characters';
 import { createEffects } from './ui/effects';
 import { createRadial, ICONS, type RadialItem } from './ui/radial';
 import { buildCouch, buildHoloKeyboard, buildHoverChair, buildSideTable } from './avatar/furniture';
 import { Typing } from './avatar/typing';
 import { Stroll } from './avatar/stroll';
-import { FocusGear } from './avatar/gear';
 import { CodingLife } from './avatar/codingLife';
 import { ClothCalm } from './avatar/cloth';
 import { createBubble } from './ui/bubble';
@@ -33,7 +33,11 @@ import { addReminder, addTodo, editPlanner, formatWhen, getPlanner, onPlannerCha
 import { HoloCards } from './avatar/holoCards';
 import { createHolo } from './ui/holo';
 import { onAgent, sendToAgent } from './agent/client';
-import type { AgentState } from '@eyecandy/protocol';
+import type { AgentState, SessionItem, VoiceConfig, VoiceState } from '@eyecandy/protocol';
+import { VoicePlayer } from './voice/player';
+import { Headphones } from './avatar/headphones';
+import { Antics, type Antic } from './avatar/antics';
+import { onMedia, type Media } from './shared/media';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#stage')!;
 const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -55,6 +59,7 @@ const MARGIN = 1.1;
  * through space would swing skirts and hair (spring bones).
  */
 let viewShift = 0;
+let lastCanvasW = 0;
 /** In coding mode she sits turned this much toward the display on the left (rad). */
 const DESK_YAW = -0.42;
 function applyViewShift() {
@@ -91,10 +96,11 @@ interface Avatar {
   emotions: Emotions;
   mood: Mood;
   typing: Typing;
-  gear: FocusGear;
   life: CodingLife;
   cloth: ClothCalm;
   cards: HoloCards;
+  phones: Headphones;
+  antics: Antics;
   look: ReturnType<typeof createLookAt>;
   hits: ReturnType<typeof createHitTester>;
   reactions: Reactions;
@@ -204,8 +210,8 @@ async function mount(model: ModelRef, greet = true) {
   const { vrm, source, exact } = await loadAvatar(model, character?.placeholder ?? null);
   if (avatar) {
     avatar.rig.removeFromParent();
-    avatar.gear.dispose();
     avatar.cards.clear();
+    avatar.phones.dispose();
     disposeAvatar(avatar.vrm);
   }
   const rig = new THREE.Object3D();
@@ -237,10 +243,22 @@ async function mount(model: ModelRef, greet = true) {
     emotions,
     mood: new Mood(),
     typing: new Typing(ik),
-    gear: new FocusGear(vrm, scene),
     life: new CodingLife(ik, face, emotions, reactions),
     cloth: new ClothCalm(vrm),
     cards: new HoloCards(popper, ik, camera),
+    antics: new Antics({
+      hearts: () => avatar && effects.hearts((({ x, y }) => ({ x, y: y + 30 }))(headOnScreen(avatar))),
+      note: () => avatar && effects.notes(headOnScreen(avatar)),
+      say: (t) => {
+        if (!player.speaking) bubble.say(t);
+      },
+    }),
+    phones: Object.assign(new Headphones(vrm, scene), {
+      onNote: () => {
+        const h = avatar ? headOnScreen(avatar) : { x: canvas.clientWidth / 2, y: 80 };
+        effects.notes(h);
+      },
+    }),
     look,
     hits: createHitTester(vrm, camera, canvas),
     reactions,
@@ -373,21 +391,137 @@ const MORE_FEELINGS: Array<[EmotionTag, string, string]> = [
 const feelingItems = (list: Array<[EmotionTag, string, string]>): RadialItem[] =>
   list.map(([tag, label, text]) => ({ label, text, stay: true, action: () => emote(tag) }));
 
+// ---- voice ------------------------------------------------------------------------------
+const player = new VoicePlayer();
+let voiceState: VoiceState = 'off';
+const micIndicator = Object.assign(document.createElement('div'), { className: 'mic-indicator', hidden: true });
+micIndicator.innerHTML = '<i></i><span></span>';
+document.body.appendChild(micIndicator);
+
+function voiceConfig(): VoiceConfig {
+  return {
+    enabled: settings.voiceEnabled,
+    wakeWord: settings.wakeWord,
+    conversation: settings.voiceConversation,
+    speakReplies: settings.speakReplies,
+    voice: character.voice.id,
+    speed: character.voice.speed,
+    names: [character.name, ...settings.wakeNames],
+  };
+}
+let voiceSent = '';
+function configureVoice() {
+  const cfg = voiceConfig();
+  const key = JSON.stringify(cfg);
+  // Only start the sidecar for voice once voice has been turned on.
+  if (key === voiceSent || (!cfg.enabled && !voiceSent)) return;
+  voiceSent = key;
+  if (cfg.enabled) configureAgent();
+  sendToAgent({ type: 'voice-config', config: cfg }).catch((e) => console.warn('voice:', e));
+}
+/** Talk pressed while voice was off: turn it on, then listen once it is ready. */
+let talkWhenReady = false;
+function talk() {
+  if (!settings.voiceEnabled) {
+    talkWhenReady = true;
+    bubble.say('Turning my voice on… the first time I need a few minutes to download it.');
+    void updateSettings({ voiceEnabled: true });
+    return;
+  }
+  player.stop();
+  sendToAgent({ type: 'talk' }).catch(() => {});
+}
+/** Esc: she stops talking (and stops listening). */
+function hush() {
+  player.stop();
+  if (settings.voiceEnabled) sendToAgent({ type: 'stop-speaking' }).catch(() => {});
+}
+/** Voice states in which she is attending to you (hand to ear, eyes on you). */
+const attentive = () => voiceState === 'listening' || voiceState === 'hearing';
+/** The chat panel is on screen (captions would repeat it). */
+const panelVisible = () => (codingOn || chatOn) && !holo.collapsed;
+
+function showVoiceState(state: VoiceState, mic: boolean, detail?: string, progress?: number) {
+  const prev = voiceState;
+  voiceState = state;
+  if (talkWhenReady && (state === 'idle' || state === 'wake')) {
+    talkWhenReady = false;
+    sendToAgent({ type: 'talk' }).catch(() => {});
+    return showVoiceState('listening', true);
+  }
+  if (state === 'error') talkWhenReady = false;
+  const label = micIndicator.querySelector('span')!;
+  micIndicator.className = `mic-indicator ${state}`;
+  const busy = state === 'downloading' || state === 'loading';
+  micIndicator.classList.toggle('busy', busy);
+  // The red dot shows while she is actually listening to you (not while she only waits
+  // for her name: you asked for that label to go).
+  micIndicator.hidden = !((mic && state !== 'wake') || busy || state === 'error');
+  const name = character.name;
+  label.textContent =
+    state === 'downloading'
+      ? `${detail ?? 'Downloading voice'} ${Math.round((progress ?? 0) * 100)}%`
+      : state === 'loading'
+        ? 'Loading voice…'
+        : state === 'error'
+          ? `Voice: ${detail ?? 'error'}`
+          : state === 'wake'
+            ? `Listening for "Hey ${name}"`
+            : state === 'listening'
+              ? 'Listening'
+              : state === 'hearing'
+                ? 'Hearing you'
+                : state === 'transcribing'
+                  ? 'Mic on'
+                  : 'Mic on · talk to interrupt';
+  if (state === 'listening' && prev !== 'hearing') bubble.listen();
+  if (state === 'transcribing' || state === 'replying') bubble.think();
+  if ((state === 'wake' || state === 'idle') && (prev === 'listening' || prev === 'hearing' || prev === 'transcribing')) bubble.clear();
+  if (state === 'hearing') avatar?.reactions.nod(nowS());
+  holo.setVoice(true, state === 'listening' || state === 'hearing');
+}
+
+// ---- music: headphones on while you play something -----------------------------------------
+let media: Media = { playing: false, player: '', artist: '', title: '' };
+/** When music last played (s, performance clock): short pauses keep the headphones on. */
+let musicLastPlayed = -Infinity;
+/** Beat period (s) for her groove; no tempo is known, so a common pop tempo. */
+const BEAT = 60 / 112;
+onMedia((m) => {
+  const song = m.title && m.title !== media.title;
+  media = m;
+  if (m.playing) musicLastPlayed = performance.now() / 1000;
+  sendContext();
+  // A new song: she names it (unless the chat panel is showing or she is talking).
+  if (m.playing && song && settings.music && !panelVisible() && !player.speaking && voiceState !== 'listening') {
+    window.setTimeout(() => bubble.say(`♪ ${m.title}${m.artist && !m.title.includes(m.artist) ? ` · ${m.artist}` : ''}`), 1600);
+  }
+});
+const musicOn = () => settings.music && (media.playing || performance.now() / 1000 - musicLastPlayed < 15);
+
 // ---- coding mode: hover chair, holo keyboard, holographic display, agent ----------------
 let agentState: AgentState = 'stopped';
 let userTypingUntil = 0;
 let codingOn = false;
 /** Chat mode: talk to the assistant without the coding desk. */
 let chatOn = false;
+/** Chat mode with the chat in its own window (she sits on it), not the panel beside her. */
+const chatWin = () => chatOn && settings.chatWindow;
+/** Chat mode with the panel inside her window. */
+const chatPanel = () => chatOn && !settings.chatWindow;
 let keyboard: THREE.Object3D | null = null;
 
 const holo = createHolo(document.body, {
   send: (text) => {
     touched();
+    lastUserMessage = wallS();
     avatar?.reactions.nod(nowS());
     sendToAgent({ type: 'user', text }).catch((e) => holo.note(String(e)));
   },
-  interrupt: () => void sendToAgent({ type: 'interrupt' }).catch(() => {}),
+  interrupt: () => {
+    hush();
+    void sendToAgent({ type: 'interrupt' }).catch(() => {});
+  },
   reset: () => {
     void updateSettings({ agentSession: null });
     sendToAgent({ type: 'reset' }).catch((e) => holo.note(String(e)));
@@ -398,7 +532,27 @@ const holo = createHolo(document.body, {
     touched();
     userTypingUntil = performance.now() / 1000 + 1.2;
   },
+  talk: () => talk(),
+  collapsed: (c) => void updateSettings({ chatCollapsed: c }),
+  sessions: () => void sendToAgent({ type: 'sessions' }).catch((e) => holo.note(String(e))),
+  resume: (it) => void continueSession(it),
 });
+
+// ---- Continue: earlier sessions -------------------------------------------------------------
+/** Fills the panel: the current session's earlier messages, or a pick-up card. */
+function loadPanel() {
+  if (settings.agentSession) sendToAgent({ type: 'history', sessionId: settings.agentSession }).catch(() => {});
+  else sendToAgent({ type: 'sessions' }).catch(() => {});
+}
+/** Switches to an earlier session (and its project folder) and shows what was said. */
+async function continueSession(it: SessionItem) {
+  holo.clear();
+  holo.note(`Continuing “${it.title}”…`);
+  settings = await updateSettings({ agentSession: it.id, agentCwd: it.cwd });
+  configureAgent();
+  if (!chatWin()) holo.show(character.name, it.cwd, character.couchColor, chatOn && !codingOn);
+  sendToAgent({ type: 'history', sessionId: it.id }).catch(() => {});
+}
 
 function agentConfig() {
   return {
@@ -406,13 +560,35 @@ function agentConfig() {
     name: character.name,
     persona: character.persona,
     model: settings.agentModel,
+    provider: settings.provider,
+    baseUrl: settings.providerUrl,
+    systemPrompt: settings.systemPrompt,
+    profile: settings.profiles.find((p) => p.id === settings.activeProfile)?.name,
+    mcpServers: settings.mcpServers.filter((m) => m.enabled).map(({ enabled: _e, ...m }) => m),
+    tools: settings.tools,
+    access: settings.access,
     desktopControl: settings.desktopControl,
     resume: settings.agentSession ?? undefined,
   };
 }
 function configureAgent() {
-  if (!codingOn && !chatOn) return;
+  if (!codingOn && !chatOn && !settings.voiceEnabled) return;
   sendToAgent({ type: 'config', config: agentConfig() }).catch((e) => holo.note(String(e)));
+  sendContext();
+}
+/** Tells the assistant what is going on around her (sent with each message it gets). */
+let contextSent = '';
+function sendContext() {
+  if (!codingOn && !chatOn && !settings.voiceEnabled) return;
+  const data: Record<string, string> = {
+    mode: codingOn ? 'coding' : chatOn ? 'chat' : 'normal',
+    music: media.playing ? `${media.title || 'something'}${media.artist ? ` by ${media.artist}` : ''}` : 'none',
+  };
+  if (peek) data.you = 'hiding at the screen edge';
+  const key = JSON.stringify(data);
+  if (key === contextSent) return;
+  contextSent = key;
+  sendToAgent({ type: 'context', data }).catch(() => {});
 }
 
 /** Builds the chair and keyboard for this character and seat height. */
@@ -443,6 +619,7 @@ function setCoding(on: boolean) {
   }
   codingOn = on;
   if (on) {
+    if (peek) void popOut();
     stopLounging();
     standUp();
     stroll.stop();
@@ -452,6 +629,7 @@ function setCoding(on: boolean) {
     a.sit.setStyle('handsInLap', nowS());
     holo.show(character.name, settings.agentCwd || '~', character.couchColor);
     configureAgent();
+    loadPanel();
   } else {
     popCoding(0);
     a.sit.end();
@@ -474,15 +652,40 @@ function setChat(on: boolean) {
   if (on === chatOn) return;
   chatOn = on;
   if (on) {
+    if (peek) void popOut();
     stopLounging();
     standUp();
     stroll.stop();
-    holo.show(character.name, settings.agentCwd || '~', character.couchColor, true);
     configureAgent();
+    if (settings.chatWindow) void openChatWindow();
+    else {
+      holo.show(character.name, settings.agentCwd || '~', character.couchColor, true);
+      if (!codingOn) loadPanel();
+    }
   } else if (!codingOn) {
     holo.hide();
     bubble.clear();
+    void shell.closeChat();
+  } else void shell.closeChat();
+}
+
+/** Opens the chat window standing beside her, then she jumps onto its top edge. */
+async function openChatWindow() {
+  const a = avatar;
+  const g = await shell.geometry();
+  if (!a || !g) return;
+  const feet = g.y + Math.min(g.h, boneOnScreen(a, 'hips').y + (g.h - boneOnScreen(a, 'hips').y) * 0.9);
+  // Stand on the ground first, so the window opens on the floor beside her.
+  const ground = g.workY + g.workH;
+  // The chat (440 px wide) opens to her left and stays on screen; she ends up on its top right.
+  const CHAT_W = 440;
+  const left = Math.max(g.workX + 8, Math.min(g.workX + g.workW - CHAT_W - 8, g.x + headOnScreen(a).x - CHAT_W * 0.8));
+  await shell.openChat(left, Math.min(ground - 8, Math.max(feet, g.workY + 560)));
+  for (let i = 0; i < 12 && chatOn; i++) {
+    await new Promise((r) => window.setTimeout(r, 250));
+    if ((await shell.perchTargets()).some((l) => l.chat)) break;
   }
+  if (chatOn && (await hopOntoWindow(true))) await shell.raiseChat();
 }
 
 onAgent((m) => {
@@ -490,11 +693,63 @@ onAgent((m) => {
     void answerPlanner(m.reqId, m.op, m.args);
     return;
   }
+  if (m.type === 'avatar-request') {
+    void answerAvatar(m.reqId, m.op, m.args);
+    return;
+  }
+  if (m.type === 'voice-state') {
+    showVoiceState(m.state, m.mic, m.detail, m.progress);
+    return;
+  }
+  if (m.type === 'speech') {
+    // Captions follow her voice, sentence by sentence, when the panel is not showing.
+    player.enqueue(m.wav, () => {
+      if (!panelVisible()) bubble.say(m.text);
+    });
+    return;
+  }
+  if (m.type === 'sessions') {
+    holo.showSessions(m.items);
+    return;
+  }
+  if (m.type === 'history') {
+    if (m.sessionId !== settings.agentSession) return;
+    holo.history(m.items);
+    // Nothing earlier (or it could not be read): offer the other sessions instead.
+    if (!m.items.length) sendToAgent({ type: 'sessions' }).catch(() => {});
+    return;
+  }
+  if (m.type === 'speech-stop') {
+    player.stop();
+    return;
+  }
+  if (m.type === 'heard') {
+    touched();
+    player.ack();
+    holo.heard(m.text);
+    avatar?.reactions.nod(nowS());
+    return;
+  }
   holo.handle(m);
   const a = avatar;
+  // Her feelings follow the work: a long task done well, or one that failed.
+  if (m.type === 'status' && (m.state === 'thinking' || m.state === 'working') && !longTurnFrom) longTurnFrom = wallS();
+  if (m.type === 'result' && a) {
+    const long = longTurnFrom && wallS() - longTurnFrom > 45;
+    longTurnFrom = 0;
+    if (!m.ok) a.emotions.show('sad', nowS(), 0.7, 2.5);
+    else if (long) {
+      a.emotions.show('excited', nowS(), 0.9, 2.5);
+      effects.sparkle({ x: headOnScreen(a).x, y: canvas.clientHeight * 0.45 });
+      if (!codingOn) a.reactions.wave(nowS());
+    }
+  }
+  // Something for you while she is away: she comes back.
+  if ((m.type === 'permission' || m.type === 'reply') && away) void comeBack();
   if ((codingOn || chatOn) && a) {
     if (m.type === 'status' && m.state === 'thinking') bubble.think();
-    if (m.type === 'reply') bubble.say(m.text);
+    // With voice on, the spoken captions take the bubble.
+    if (m.type === 'reply' && !(settings.voiceEnabled && (voiceState === 'speaking' || voiceState === 'replying'))) bubble.say(m.text);
     if (m.type === 'result' || (m.type === 'status' && m.state === 'idle' && bubble.mode === 'think')) {
       if (bubble.mode === 'think') bubble.clear();
     }
@@ -555,6 +810,7 @@ function announce(r: Reminder) {
   const text = r.kind === 'timer' ? `Time's up! ${r.text}` : r.text;
   bubble.say(text);
   chime(r.kind === 'alarm' ? 3 : 1);
+  if (settings.voiceEnabled) window.setTimeout(() => void sendToAgent({ type: 'say', text }).catch(() => {}), 900);
   void shell.notify(r.kind === 'timer' ? 'Timer' : r.kind === 'alarm' ? 'Alarm' : 'Reminder', r.text);
   if (a) {
     a.emotions.show('surprised', nowS(), 0.7, 0.8);
@@ -576,6 +832,83 @@ window.setInterval(() => {
 }, 1000);
 
 /** Answers the assistant's planner tools (the UI owns the planner data). */
+/** The assistant moving her own body (packages/agent/src/avatar.ts). */
+async function answerAvatar(reqId: string, op: string, args: Record<string, unknown>) {
+  const a = avatar;
+  const str = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : '');
+  let ok = true;
+  let result = 'Done.';
+  try {
+    if (!a) throw new Error('The avatar is not loaded yet.');
+    const now = nowS();
+    if (op === 'state') {
+      result = [
+        `Character: ${character.name}`,
+        `Mode: ${codingOn ? 'coding' : chatOn ? 'chat' : 'normal'}${(codingOn || chatOn) && holo.collapsed ? ' (chat panel hidden)' : ''}`,
+        `Body: ${peek ? `hidden at the ${peek.bottom ? (peek.sx ? `bottom ${peek.sx < 0 ? 'left' : 'right'} corner` : 'bottom edge') : peek.sx < 0 ? 'left edge' : 'right edge'}` : lounging ? 'lounging on the couch' : a.sit.sitting ? 'sitting' : stroll.walking ? 'walking' : a.grab.held ? 'being carried' : 'standing'}`,
+        `Music: ${media.playing ? `playing${media.title ? ` (${media.title}${media.artist ? `, ${media.artist}` : ''})` : ''}` : 'none'}`,
+        `Local time: ${new Date().toLocaleString()}`,
+      ].join('\n');
+    } else if (op === 'emote') {
+      const tag = str('emotion') as EmotionTag;
+      emote(tag, typeof args.intensity === 'number' ? args.intensity : 0.8);
+      result = `Showing ${tag}.`;
+    } else if (op === 'action') {
+      const act = str('action');
+      const fidget: Record<string, Fidget> = { look_around: 'lookAround', tilt_head: 'tilt', stretch: 'stretch', bounce: 'bounce', yawn: 'yawn', touch_hair: 'hairTouch' };
+      const antic: Record<string, Antic> = { blow_kiss: 'blowKiss', hum: 'hum', peekaboo: 'peekaboo', dance: 'dance', sneeze: 'sneeze' };
+      const stance: Record<string, Stance> = { pose_relaxed: 'relaxed', pose_hands_folded: 'folded', pose_hands_behind: 'behind', pose_hand_on_hip: 'hip', pose_arms_crossed: 'crossed' };
+      const head = headOnScreen(a);
+      if (act === 'wave') a.reactions.wave(now);
+      else if (act === 'nod') a.reactions.nod(now);
+      else if (act === 'hearts') effects.hearts({ x: head.x, y: head.y + 30 });
+      else if (act === 'sparkle') effects.sparkle({ x: head.x, y: canvas.clientHeight * 0.45 });
+      else if (fidget[act]) a.idle.trigger(fidget[act], now);
+      else if (antic[act]) {
+        if (antic[act] === 'dance' && (a.sit.sitting || codingOn || lounging)) result = 'You can only dance standing up.';
+        else a.antics.play(antic[act], now);
+      }
+      else if (stance[act]) a.idle.setStance(stance[act], now);
+      else if (act === 'sit') {
+        if (codingOn) result = 'You are already in your chair.';
+        else if (!(await sitDown('below'))) result = 'There is nowhere to sit right here.';
+      } else if (act === 'stand') {
+        if (codingOn) result = 'In coding mode you stay in your chair; leave coding mode first.';
+        else {
+          stopLounging();
+          standUp();
+        }
+      } else if (act === 'lounge') {
+        if (codingOn || chatOn) result = 'Not in chat or coding mode.';
+        else if (!settings.couch) await updateSettings({ couch: true });
+        else startLounging();
+      } else if (act === 'hide') {
+        if (!(await tuckNearest())) result = codingOn || chatOn ? 'Not in chat or coding mode.' : peek ? 'Already hidden.' : 'Could not hide here.';
+      } else if (act === 'come_out') {
+        if (peek) await popOut();
+        else result = 'You are not hidden.';
+      } else if (act === 'walk_left' || act === 'walk_right') {
+        if (codingOn || chatOn || lounging || a.sit.sitting || peek) result = 'You can only walk when standing in normal mode.';
+        else if (!(await stroll.walkNow(act === 'walk_left' ? -1 : 1))) result = 'No room to walk that way.';
+      } else throw new Error(`Unknown action ${act}.`);
+    } else if (op === 'mode') {
+      const mode = str('mode');
+      const panel = str('panel');
+      const patch: Partial<Settings> = {};
+      if (mode === 'coding') Object.assign(patch, { codingMode: true, chatMode: false });
+      else if (mode === 'chat') Object.assign(patch, { chatMode: true, codingMode: false });
+      else if (mode === 'normal') Object.assign(patch, { chatMode: false, codingMode: false });
+      if (panel) patch.chatCollapsed = panel === 'hide';
+      if (Object.keys(patch).length) await updateSettings(patch);
+      result = `Mode: ${patch.codingMode ? 'coding' : patch.chatMode ? 'chat' : mode || (codingOn ? 'coding' : chatOn ? 'chat' : 'normal')}${panel ? `, panel ${panel === 'hide' ? 'hidden' : 'shown'}` : ''}.`;
+    }
+  } catch (e) {
+    ok = false;
+    result = e instanceof Error ? e.message : String(e);
+  }
+  sendToAgent({ type: 'avatar-result', reqId, ok, result }).catch(() => {});
+}
+
 async function answerPlanner(reqId: string, op: string, args: Record<string, unknown>) {
   const str = (k: string) => (typeof args[k] === 'string' ? (args[k] as string).trim() : '');
   let ok = true;
@@ -641,58 +974,437 @@ function quickTimer(minutes: number) {
   avatar?.reactions.nod(nowS());
 }
 
-// ---- hiding at the screen edge: drag her off the side, she tucks away and peeks --------
-let peek: { side: -1 | 1; x: number; y: number; w: number; h: number; outX: number; armed: boolean } | null = null;
+// ---- hiding at the screen edge: drop her off a side, the bottom or a bottom corner -------
+// She stays behind the edge with only a little showing, leans out to look (when the cursor
+// comes around, or now and then out of curiosity) and slips back when you look away.
+// Hovering the part that shows, a click, H or "Come out" brings her fully back.
+interface Pt {
+  x: number;
+  y: number;
+}
+interface Peek {
+  /** The side she hides behind: -1 left, 1 right, 0 none. */
+  sx: -1 | 0 | 1;
+  /** Below the bottom edge (a corner = both). */
+  bottom: boolean;
+  w: number;
+  h: number;
+  /** Window positions: tucked away, leaning out to look, fully out. */
+  hidden: Pt;
+  lean: Pt;
+  out: Pt;
+  /** Where the screen edge falls in window px, tucked away and leaning out. */
+  edge: { hidden: Pt; lean: Pt };
+  /** 0 tucked away .. 1 leaning out. */
+  level: number;
+  cur: Pt;
+  lastMove: number;
+  armed: boolean;
+  hoverFor: number;
+  noticeUntil: number;
+  lookUntil: number;
+  nextLook: number;
+}
+let peek: Peek | null = null;
 let peekYaw = 0;
 
-/** Slides the window horizontally (eased), ~30 moves a second. */
-async function slideWindow(fromX: number, toX: number, y: number, seconds: number) {
+/** Moves the window in a straight eased line, ~30 moves a second. */
+async function slideWindow(from: Pt, to: Pt, seconds: number) {
   const steps = Math.max(2, Math.round(seconds * 30));
   for (let i = 1; i <= steps; i++) {
     const p = i / steps;
     const e = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;
-    await shell.moveTo(fromX + (toX - fromX) * e, y);
+    await shell.moveTo(from.x + (to.x - from.x) * e, from.y + (to.y - from.y) * e);
     await new Promise((r) => window.setTimeout(r, 1000 / 30));
   }
 }
 
-/** After a drop: if most of her window is off the screen's side, tuck in and peek. */
+/** A bone's position on screen, in window px. */
+function boneOnScreen(a: Avatar, bone: 'upperChest' | 'chest' | 'hips' | 'leftUpperArm' | 'rightUpperArm'): Pt {
+  const n = a.vrm.humanoid.getRawBoneNode(bone) ?? a.vrm.humanoid.getRawBoneNode('hips');
+  const s = (n?.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3(0, 1.2, 0)).project(camera);
+  return { x: ((s.x + 1) / 2) * canvas.clientWidth, y: ((1 - s.y) / 2) * canvas.clientHeight };
+}
+
+/**
+ * After a drop: off a side (less than 65% of the window on screen), below the bottom edge
+ * (more than 30% under it) or both (a corner)? Tuck in and peek. Otherwise make sure her
+ * head is not lost above the top. Returns whether she tucked in.
+ */
 async function tuckIfOffEdge(): Promise<boolean> {
-  if (codingOn || chatOn) return false;
+  const a = avatar;
+  if (codingOn || chatOn || !a) return false;
   const g = await shell.geometry();
   if (!g) return false;
-  const visible = Math.min(g.x + g.w, g.monX + g.monW) - Math.max(g.x, g.monX);
-  if (visible > g.w * 0.65) return false;
-  const side: -1 | 1 = g.x + g.w / 2 < g.monX + g.monW / 2 ? -1 : 1;
-  const tuckX = side < 0 ? g.monX - g.w * 0.62 : g.monX + g.monW - g.w * 0.38;
-  const outX = side < 0 ? g.monX + 12 : g.monX + g.monW - g.w - 12;
+  const L = g.workX;
+  const R = g.workX + g.workW;
+  const T = g.workY;
+  const B = g.workY + g.workH;
+  const visW = Math.min(g.x + g.w, R) - Math.max(g.x, L);
+  const sx: -1 | 0 | 1 = visW < g.w * 0.65 ? (g.x + g.w / 2 < (L + R) / 2 ? -1 : 1) : 0;
+  const bottom = g.y + g.h - B > g.h * 0.3;
+  const head = headOnScreen(a);
+  if (!sx && !bottom) {
+    // Not hiding; but if her head went above the top of the screen, bring it back down.
+    if (g.y + head.y < T + 6) await slideWindow(g, { x: g.x, y: T + 10 - head.y }, 0.25);
+    return false;
+  }
+  return tuckAt(g, sx, bottom);
+}
+
+/** Hide at the nearest side on purpose (menu, H key): the corner if she stands low. */
+async function tuckNearest(): Promise<boolean> {
+  const a = avatar;
+  if (codingOn || chatOn || !a || peek) return false;
+  const g = await shell.geometry();
+  if (!g) return false;
+  standUp();
+  stopLounging();
+  const sx: -1 | 1 = g.x + g.w / 2 < g.workX + g.workW / 2 ? -1 : 1;
+  const bottom = g.y + g.h > g.workY + g.workH - g.h * 0.25;
+  return tuckAt(g, sx, bottom);
+}
+
+/**
+ * Where the window goes to hide at this side / bottom, worked out from her body (she stands in
+ * the middle of a wider window). Sides: tucked away, her near shoulder is at the edge and her
+ * body (legs too) behind it; leaning out, the window comes in a little and her upper body
+ * leans round the edge. Bottom: tucked away, the top of her head and eyes show; leaning out,
+ * head and shoulders with her forearms on the edge.
+ */
+function planTuck(a: Avatar, g: Geometry, sx: -1 | 0 | 1, bottom: boolean): Peek {
+  const L = g.workX;
+  const R = g.workX + g.workW;
+  const T = g.workY;
+  const B = g.workY + g.workH;
+  const head = headOnScreen(a);
+  const chest = boneOnScreen(a, 'upperChest');
+  const sh = Math.max(14, Math.abs(boneOnScreen(a, 'leftUpperArm').x - boneOnScreen(a, 'rightUpperArm').x) / 2);
+  const edgeHiddenX = sx ? head.x - sx * 1.15 * sh : 0;
+  const shift = 0.25 * sh;
+  const showHidden = head.y + (chest.y - head.y) * 0.55;
+  const showLean = Math.min(g.h * 0.6, chest.y + 12);
+  const hx = sx < 0 ? L - edgeHiddenX : sx > 0 ? R - edgeHiddenX : Math.max(L - g.w * 0.25, Math.min(g.x, R - g.w * 0.75));
+  const hy = bottom ? B - showHidden : Math.max(T + 10 - head.y, Math.min(g.y, B - g.h));
+  const hidden = { x: hx, y: hy };
+  const lean = { x: hx - sx * shift, y: bottom ? B - showLean : hy };
+  return {
+    sx,
+    bottom,
+    w: g.w,
+    h: g.h,
+    hidden,
+    lean,
+    out: { x: sx < 0 ? L + 12 : sx > 0 ? R - g.w - 12 : hx, y: bottom ? B - g.h : hy },
+    edge: {
+      hidden: { x: sx ? edgeHiddenX : 0, y: bottom ? showHidden : g.h },
+      lean: { x: sx ? edgeHiddenX + sx * shift : 0, y: bottom ? showLean : g.h },
+    },
+    level: 0,
+    cur: { ...hidden },
+    lastMove: 0,
+    armed: false,
+    hoverFor: 0,
+    noticeUntil: 0,
+    lookUntil: 0,
+    nextLook: nowS() + 4 + Math.random() * 4,
+  };
+}
+
+async function tuckAt(g: Geometry, sx: -1 | 0 | 1, bottom: boolean): Promise<boolean> {
+  const a = avatar;
+  if (!a) return false;
+  const p = planTuck(a, g, sx, bottom);
   stroll.stop();
-  await slideWindow(g.x, tuckX, g.y, 0.25);
-  peek = { side, x: tuckX, y: g.y, w: g.w, h: g.h, outX, armed: false };
-  avatar?.emotions.show('shy', nowS(), 0.6, 1.5);
+  await slideWindow(g, p.hidden, 0.3);
+  peek = p;
+  a.emotions.show('shy', nowS(), 0.6, 1.5);
   return true;
 }
 
+/** Out of hiding: she slides back fully onto the screen and waves. */
 async function popOut() {
   const p = peek;
   if (!p) return;
   peek = null;
-  await slideWindow(p.x, p.outX, p.y, 0.35);
+  await slideWindow(p.cur, p.out, 0.4);
   avatar?.reactions.wave(nowS());
   avatar?.emotions.show('happy', nowS(), 0.8);
 }
 
-/** The cursor near the visible part of her (after it first went away) brings her out. */
-function peekCursor(c: CursorPos) {
-  const p = peek;
-  if (!p) return;
-  const inY = c.y > -40 && c.y < p.h + 40;
-  const near = p.side < 0 ? c.x > p.w * 0.45 && c.x < p.w + 90 : c.x > -90 && c.x < p.w * 0.55;
-  if (!p.armed) {
-    if (!(near && inY)) p.armed = true; // the cursor has left since she tucked in
+/** The part of her window on screen at this lean (window px). */
+function peekVisible(p: Peek, level: number) {
+  const ex = p.edge.hidden.x + (p.edge.lean.x - p.edge.hidden.x) * level;
+  const ey = p.edge.hidden.y + (p.edge.lean.y - p.edge.hidden.y) * level;
+  return { x0: p.sx < 0 ? ex : 0, x1: p.sx > 0 ? ex : p.w, y0: 0, y1: p.bottom ? ey : p.h };
+}
+
+/** One frame of hiding: lean out when looked for (or curious), back when not; hover = out. */
+function updatePeek(p: Peek, a: Avatar, now: number, dt: number) {
+  const c = lastCursor;
+  const vis = peekVisible(p, 1);
+  const dx = c ? Math.max(vis.x0 - c.x, 0, c.x - vis.x1) : Infinity;
+  const dy = c ? Math.max(vis.y0 - c.y, 0, c.y - vis.y1) : Infinity;
+  const dist = Math.hypot(dx, dy);
+  if (!p.armed && dist > 60) p.armed = true; // the cursor left after dropping her here
+  // The cursor coming around: she leans out to look (and keeps looking a moment after).
+  if (p.armed && dist < 360) p.noticeUntil = now + 1.6;
+  // Now and then she peeks on her own.
+  if (now > p.nextLook) {
+    p.lookUntil = now + 2.5 + Math.random() * 2;
+    p.nextLook = now + 9 + Math.random() * 12;
+  }
+  const want = now < p.noticeUntil || now < p.lookUntil ? 1 : 0;
+  p.level += (want - p.level) * (1 - Math.exp(-dt * (want ? 4 : 2.5)));
+  const e = p.level * p.level * (3 - 2 * p.level);
+  // Hovering the part that shows brings her out.
+  const nowVis = peekVisible(p, e);
+  const over = !!c && c.x > nowVis.x0 - 8 && c.x < nowVis.x1 + 8 && c.y > nowVis.y0 - 8 && c.y < nowVis.y1 + 8;
+  p.hoverFor = p.armed && over ? p.hoverFor + dt : 0;
+  if (p.hoverFor > 0.45 && !DEMO) {
+    void popOut();
     return;
   }
-  if (near && inY) void popOut();
+  // Move the window with the lean (sides: a little in; bottom: up), ~30 times a second.
+  const target = { x: p.hidden.x + (p.lean.x - p.hidden.x) * e, y: p.hidden.y + (p.lean.y - p.hidden.y) * e };
+  if (!DEMO && Math.hypot(target.x - p.cur.x, target.y - p.cur.y) > 0.6 && now - p.lastMove > 1 / 30) {
+    p.cur = target;
+    p.lastMove = now;
+    void shell.moveTo(target.x, target.y);
+  }
+  if (DEMO) p.cur = target;
+
+  // The pose. Sides: lean round the edge from the hips (legs stay behind it), head upright.
+  if (p.sx) {
+    const l = (p.bottom ? 0.08 : 0.1) + (p.bottom ? 0.22 : 0.46) * e;
+    const sx = p.sx;
+    // Rolling the hips swings the legs out behind the edge as the body leans in.
+    a.pose.add('hips', 0, 0, sx * l * 0.55);
+    a.pose.add('spine', 0, 0, sx * l * 0.25);
+    a.pose.add('chest', 0, 0, sx * l * 0.22);
+    a.pose.add('upperChest', 0, 0, sx * l * 0.18);
+    a.pose.add('neck', 0, 0, -sx * l * 0.25);
+    a.pose.add('head', 0, 0, -sx * l * 0.15);
+  }
+  if (p.bottom && e > 0.05) {
+    // Peeking over the bottom edge: forearms on it like on a windowsill, chin up, looking round.
+    for (const [side, x] of [['left', 0.1], ['right', -0.1]] as const) {
+      a.ik.request(side, { frame: 'chest', pos: [x * 1.4, 0.12, 0.3], pole: [Math.sign(x), -0.35, -0.2], weight: e, layer: side === 'left' ? 0.02 : 0, exit: 'front' });
+    }
+    a.pose.add('head', (-0.1 + Math.sin(now * 0.7) * 0.04) * e, Math.sin(now * 0.45) * 0.25 * e, 0);
+    a.pose.add('spine', 0.18 * e, 0, 0);
+  }
+  if (p.bottom) a.pose.add('head', -0.08 * (1 - e), 0, 0); // tucked down: eyes up over the edge
+  a.face.want(e > 0.5 ? 'happy' : 'relaxed', 0.25);
+  if (DEMO) {
+    // Shade the part of the window that would be off the screen.
+    const v = peekVisible(p, e);
+    peekShade.hidden = false;
+    peekShade.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${v.x0}px ${v.y0}px, ${v.x1}px ${v.y0}px, ${v.x1}px ${v.y1}px, ${v.x0}px ${v.y1}px, ${v.x0}px ${v.y0}px)`;
+  }
+}
+const peekShade = Object.assign(document.createElement('div'), { hidden: true });
+peekShade.style.cssText = 'position:fixed;inset:0;background:rgba(10,10,14,0.92);pointer-events:none;z-index:5';
+document.body.appendChild(peekShade);
+
+
+// ---- her own life: hopping onto windows, wandering off, care, talking first ----------------
+/** When you last moved the mouse (s, performance clock): are you here? */
+let lastActivity = performance.now() / 1000;
+let activeSince = performance.now() / 1000;
+let prevCursor: CursorPos | null = null;
+const wallS = () => performance.now() / 1000;
+
+/** A jump in progress (crouch, flight, landing), for the pose. */
+let jump: { t0: number; flight: number } | null = null;
+const CROUCH = 0.22;
+
+/** Moves the window along an arc from `from` to `to` (apex `lift` px above the higher end). */
+async function arcWindow(from: Pt, to: Pt, seconds: number, lift: number) {
+  const steps = Math.max(4, Math.round(seconds * 30));
+  const apex = Math.min(from.y, to.y) - lift;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = from.x + (to.x - from.x) * t;
+    // Quadratic through from.y -> apex -> to.y.
+    const y = (1 - t) * (1 - t) * from.y + 2 * (1 - t) * t * (2 * apex - (from.y + to.y) / 2) + t * t * to.y;
+    await shell.moveTo(x, y);
+    await new Promise((r) => window.setTimeout(r, 1000 / 30));
+  }
+}
+
+/** She jumps onto the top of a nearby window and sits there (it follows the window). */
+async function hopOntoWindow(toChat = false): Promise<boolean> {
+  const a = avatar;
+  if (!a || a.sit.sitting || lounging || peek || codingOn || (chatOn && !toChat) || a.grab.held || jump) return false;
+  const g = await shell.geometry();
+  if (!g) return false;
+  const ledges = await shell.perchTargets();
+  const seat = a.sit.seatOnScreen(camera, canvas);
+  const cx = headOnScreen(a).x;
+  const here = { x: g.x, y: g.y };
+  const options = ledges
+    .filter((l) => !toChat || l.chat)
+    .filter((l) => l.w > 220 && l.top - seat.y > g.workY - 20 && l.top < g.workY + g.workH - 60)
+    .map((l) => {
+      // On the chat window she sits at its top right (her legs dangle behind it).
+      const along = l.chat ? l.x + l.w * 0.8 : Math.max(l.x + 70, Math.min(l.x + l.w - 70, g.x + cx));
+      return { l, to: { x: along - cx, y: l.top - seat.y } };
+    })
+    .filter((o) => o.to.x > g.workX - 20 && o.to.x + g.w < g.workX + g.workW + 20)
+    .map((o) => ({ ...o, d: Math.hypot(o.to.x - here.x, o.to.y - here.y) }))
+    .filter((o) => toChat || (o.d > 80 && o.d < 900))
+    .sort((p, q) => p.d - q.d);
+  const pick = toChat ? options[0] : options[Math.floor(Math.random() * Math.min(2, options.length))];
+  if (!pick) return false;
+  stroll.stop();
+  jump = { t0: nowS(), flight: 0.75 };
+  a.emotions.show('excited', nowS(), 0.6, 1.2);
+  await new Promise((r) => window.setTimeout(r, CROUCH * 1000));
+  await arcWindow(here, pick.to, jump.flight, 110);
+  jump = null;
+  const sat = await sitDown('near');
+  if (!sat) a.reactions.land(nowS());
+  return sat;
+}
+
+/** The window under her closed, maximised or left: she drops to the bottom of the screen. */
+async function fallToBottom() {
+  const g = await shell.geometry();
+  if (!g) return;
+  const bottom = g.workY + g.workH - g.h;
+  let y = g.y;
+  let v = 0;
+  while (y < bottom - 0.5) {
+    v += 2400 / 30; // px/s, gravity
+    y = Math.min(bottom, y + v / 30);
+    await shell.moveTo(g.x, y);
+    await new Promise((r) => window.setTimeout(r, 1000 / 30));
+  }
+  avatar?.reactions.land(nowS());
+}
+
+/** Wandering: she walks off a side of the screen, stays away a while, comes back. */
+let away: { side: -1 | 1; until: number; y: number; returnX: number } | null = null;
+async function wanderOff() {
+  const a = avatar;
+  if (!a || away || peek || lounging || a.sit.sitting || codingOn || chatOn) return;
+  const g = await shell.geometry();
+  if (!g) return;
+  const side: -1 | 1 = g.x + g.w / 2 < g.workX + g.workW / 2 ? -1 : 1;
+  const lines = ['Be right back!', 'Getting a snack~', 'Going for a little walk!', 'brb!'];
+  a.reactions.wave(nowS());
+  bubble.say(lines[Math.floor(Math.random() * lines.length)]);
+  await new Promise((r) => window.setTimeout(r, 1400));
+  const off = side < 0 ? g.workX - g.w - 20 : g.workX + g.workW + 20;
+  away = { side, until: Infinity, y: g.y, returnX: g.x };
+  await stroll.walkTo(g.x, g.y, off);
+  if (!away) return;
+  away.until = wallS() + 60 + Math.random() * 180;
+}
+async function comeBack() {
+  const w = away;
+  if (!w) return;
+  away = null;
+  const g = await shell.geometry();
+  if (!g) return;
+  const from = w.side < 0 ? g.workX - g.w - 20 : g.workX + g.workW + 20;
+  const to = w.side < 0 ? g.workX + 60 : g.workX + g.workW - g.w - 60;
+  await shell.moveTo(from, w.y);
+  await stroll.walkTo(from, w.y, to);
+  const lines = ["I'm back!", 'Did you miss me?', 'Back~ what did I miss?'];
+  bubble.say(lines[Math.floor(Math.random() * lines.length)]);
+  avatar?.reactions.wave(nowS());
+  if (avatar) effects.hearts((({ x, y }) => ({ x, y: y + 30 }))(headOnScreen(avatar)));
+}
+
+/** Care: breaks, water, sleep. Lines are short and in her voice when voice is on. */
+const care = { lastBreak: wallS(), lastWater: wallS(), nightDay: '' };
+function nudge(text: string, act?: () => void) {
+  if (away || peek) return;
+  bubble.say(text);
+  act?.();
+  if (settings.voiceEnabled) sendToAgent({ type: 'say', text }).catch(() => {});
+}
+
+/** Talking first: now and then she starts a conversation herself (through the assistant). */
+let nextSelfTalk = wallS() + 20 * 60 + Math.random() * 20 * 60;
+let lastUserMessage = wallS();
+let nextHop = wallS() + 90 + Math.random() * 120;
+let nextWander = wallS() + 15 * 60 + Math.random() * 15 * 60;
+let longTurnFrom = 0;
+
+function life(now: number) {
+  const a = avatar;
+  if (!a || DEMO) return;
+  const wall = wallS();
+  // Are you here? (moving the mouse)
+  const c = lastCursor;
+  if (c && prevCursor && Math.hypot(c.x - prevCursor.x, c.y - prevCursor.y) > 3) {
+    if (wall - lastActivity > 8 * 60 && !away && !peek && !a.grab.held) {
+      // Welcome back after a while away from the computer.
+      a.reactions.wave(nowS());
+      bubble.say(new Date().getHours() < 11 ? 'Good morning! ☀' : 'Welcome back!');
+      activeSince = wall;
+    }
+    if (wall - lastActivity > 10 * 60) activeSince = wall;
+    lastActivity = wall;
+  }
+  prevCursor = c;
+  const present = wall - lastActivity < 120;
+  const idle = !a.grab.held && !a.reactions.isBusy() && !radial.isOpen() && !player.speaking && !attentive() && !a.antics.busy;
+
+  // Coming back from a wander.
+  if (away && wall > away.until) void comeBack();
+
+  // Hop onto a window now and then (standing, normal mode, you not dragging her).
+  if (settings.hops && settings.perchOnWindows && wall > nextHop && idle && !away && !peek && !lounging && !a.sit.sitting && !codingOn && !chatOn && !stroll.walking) {
+    nextHop = wall + (150 + Math.random() * 240) * (1.4 - 0.8 * character.behaviour.energy);
+    void hopOntoWindow();
+  }
+  // Wander off when you are busy elsewhere (present but not playing with her).
+  if (settings.wanders && wall > nextWander && idle && present && wall - lastInteraction > 4 * 60 && !away && !peek && !lounging && !a.sit.sitting && !codingOn && !chatOn) {
+    nextWander = wall + 25 * 60 + Math.random() * 25 * 60;
+    if (Math.random() < 0.6) void wanderOff();
+  }
+  // Care nudges while you are at the computer.
+  if (settings.care && present && idle) {
+    const d = new Date();
+    const night = d.getHours() >= 0 && d.getHours() < 5 && (d.getHours() > 0 || d.getMinutes() >= 30);
+    const today = d.toDateString();
+    if (night && care.nightDay !== today && wall - activeSince > 10 * 60) {
+      care.nightDay = today;
+      nudge("It's really late… maybe get some sleep soon? 🌙", () => a.emotions.show('sleepy', nowS(), 0.8, 4));
+    } else if (wall - activeSince > 55 * 60 && wall - care.lastBreak > 55 * 60) {
+      care.lastBreak = wall;
+      nudge("You've been at it for an hour. Stretch with me?", () => a.idle.trigger('stretch', nowS()));
+    } else if (wall - care.lastWater > 90 * 60 && wall - activeSince > 30 * 60) {
+      care.lastWater = wall;
+      nudge('Water break! 💧 Drink something~', () => a.antics.play('blowKiss'));
+    }
+  }
+  // Talking first: when you are here but quiet, and the assistant is set up.
+  if (settings.talksFirst && (codingOn || chatOn || settings.voiceEnabled) && present && wall > nextSelfTalk && wall - lastUserMessage > 15 * 60 && agentState === 'idle' && !away) {
+    nextSelfTalk = wall + 45 * 60 + Math.random() * 45 * 60;
+    sendToAgent({ type: 'self' }).catch(() => {});
+  }
+  void now;
+}
+
+/** Jump pose: crouch, tuck in the air. */
+function jumpPose(a: Avatar, now: number) {
+  if (!jump) return;
+  const t = now - jump.t0;
+  const crouch = t < CROUCH ? Math.sin((t / CROUCH) * Math.PI * 0.5) : Math.max(0, 1 - (t - CROUCH) / 0.15);
+  const air = t > CROUCH ? Math.min(1, (t - CROUCH) / 0.15) : 0;
+  for (const side of ['left', 'right'] as const) {
+    a.pose.add(`${side}UpperLeg`, -0.5 * crouch - 0.6 * air);
+    a.pose.add(`${side}LowerLeg`, 0.9 * crouch + 0.9 * air);
+  }
+  a.pose.add('spine', 0.25 * crouch, 0, 0);
+  a.pose.add('leftUpperArm', 0, 0, 0.5 * air);
+  a.pose.add('rightUpperArm', 0, 0, -0.5 * air);
+  a.pose.rootY -= 0.08 * crouch;
 }
 
 let characterList: Character[] = [];
@@ -713,47 +1425,57 @@ const STANCE_LABEL: Record<Stance, string> = {
 const radial = createRadial(document.body, (): RadialItem[] => {
   const a = avatar;
   const sitting = !!a?.sit.sitting;
+  const chatItem: RadialItem = {
+    label: settings.chatMode ? 'Close chat' : 'Chat',
+    icon: ICONS.chat,
+    active: () => settings.chatMode,
+    action: () => void updateSettings({ chatMode: !settings.chatMode, codingMode: false }),
+  };
+  const codingItem: RadialItem = {
+    label: settings.codingMode ? 'Leave coding mode' : 'Coding mode',
+    icon: ICONS.code,
+    active: () => settings.codingMode,
+    action: () => void updateSettings({ codingMode: !settings.codingMode, chatMode: false }),
+  };
+  // At the desk or in a chat the chat comes first; sitting, poses and furniture do not
+  // apply there. Everywhere: Talk first.
+  const here: RadialItem[] =
+    codingOn || chatOn
+      ? [
+          { label: holo.collapsed ? 'Show chat' : 'Hide chat', icon: holo.collapsed ? ICONS.chat : ICONS.hide, action: () => void updateSettings({ chatCollapsed: !holo.collapsed }) },
+          codingOn ? codingItem : chatItem,
+          codingOn ? chatItem : codingItem,
+        ]
+      : [
+          ...(settings.agentSession
+            ? [{ label: 'Continue', icon: ICONS.history, action: () => void updateSettings({ codingMode: true, chatMode: false }) }]
+            : []),
+          { label: 'Wave', icon: ICONS.wave, action: () => a?.reactions.wave(nowS()) },
+          chatItem,
+          codingItem,
+          lounging
+            ? { label: 'Stand up', icon: ICONS.stand, action: stopLounging }
+            : sitting
+              ? { label: 'Stand up', icon: ICONS.stand, action: standUp }
+              : settings.couch
+                ? { label: 'Sit on the couch', icon: ICONS.couch, action: startLounging }
+                : { label: 'Sit down', icon: ICONS.sit, action: () => void sitDown('below') },
+          {
+            label: sitting ? 'Sitting pose' : 'Pose',
+            icon: ICONS.pose,
+            children: () =>
+              a?.sit.sitting
+                ? [
+                    { label: 'Hands in lap', text: 'Lap', action: () => a.sit.setStyle('handsInLap', nowS()) },
+                    { label: 'Hands on the seat', text: 'Seat', action: () => a.sit.setStyle('handsOnSeat', nowS()) },
+                    ...(lounging ? [] : [{ label: 'Lean back', text: 'Lean', action: () => a.sit.setStyle('leanBack', nowS()) }]),
+                  ]
+                : STANCES.map((st) => ({ label: STANCE_LABEL[st], text: STANCE_TEXT[st], action: () => a?.idle.setStance(st, nowS()) })),
+          },
+        ];
   return [
-    { label: 'Wave', icon: ICONS.wave, action: () => a?.reactions.wave(nowS()) },
-    {
-      label: settings.chatMode ? 'Close chat' : 'Chat',
-      icon: ICONS.chat,
-      active: () => settings.chatMode,
-      action: () => void updateSettings({ chatMode: !settings.chatMode, codingMode: false }),
-    },
-    {
-      label: settings.codingMode ? 'Leave coding mode' : 'Coding mode',
-      icon: ICONS.code,
-      active: () => settings.codingMode,
-      action: () => void updateSettings({ codingMode: !settings.codingMode, chatMode: false }),
-    },
-    lounging
-      ? { label: 'Stand up', icon: ICONS.stand, action: stopLounging }
-      : sitting
-        ? { label: 'Stand up', icon: ICONS.stand, action: standUp }
-        : settings.couch
-          ? { label: 'Sit on the couch', icon: ICONS.couch, action: startLounging }
-          : { label: 'Sit down', icon: ICONS.sit, action: () => void sitDown('below') },
-    {
-      label: 'Furniture',
-      icon: ICONS.couch,
-      children: () => [
-        { label: settings.couch ? 'Has a couch' : 'No couch', icon: ICONS.couch, active: () => settings.couch, stay: true, action: toggle('couch') },
-        { label: settings.sideTable ? 'Side table: on' : 'Side table: off', icon: ICONS.table, active: () => settings.sideTable, stay: true, action: toggle('sideTable') },
-      ],
-    },
-    {
-      label: sitting ? 'Sitting pose' : 'Pose',
-      icon: ICONS.pose,
-      children: () =>
-        a?.sit.sitting
-          ? [
-              { label: 'Hands in lap', text: 'Lap', action: () => a.sit.setStyle('handsInLap', nowS()) },
-              { label: 'Hands on the seat', text: 'Seat', action: () => a.sit.setStyle('handsOnSeat', nowS()) },
-              ...(lounging ? [] : [{ label: 'Lean back', text: 'Lean', action: () => a.sit.setStyle('leanBack', nowS()) }]),
-            ]
-          : STANCES.map((st) => ({ label: STANCE_LABEL[st], text: STANCE_TEXT[st], action: () => a?.idle.setStance(st, nowS()) })),
-    },
+    { label: 'Talk', icon: ICONS.mic, action: talk },
+    ...here,
     {
       label: 'Feelings',
       icon: ICONS.heart,
@@ -765,14 +1487,30 @@ const radial = createRadial(document.body, (): RadialItem[] => {
     {
       label: 'Character',
       icon: ICONS.character,
-      children: () =>
-        characterList.map((c) => ({
+      children: (): RadialItem[] =>
+        characterList.map((c): RadialItem => ({
           label: c.name,
           text: c.name.slice(0, 2),
           color: c.couchColor,
           active: () => c.id === character.id,
           action: () => void updateSettings({ character: c.id }),
-        })),
+        })).concat(
+          settings.profiles.length > 1
+            ? [
+                {
+                  label: 'Profiles',
+                  text: '•••',
+                  children: () =>
+                    settings.profiles.map((p) => ({
+                      label: p.name,
+                      text: p.name.slice(0, 2),
+                      active: () => p.id === settings.activeProfile,
+                      action: () => void switchProfile(settings, p.id),
+                    })),
+                } as RadialItem,
+              ]
+            : [],
+        ),
     },
     {
       label: 'Planner',
@@ -785,13 +1523,18 @@ const radial = createRadial(document.body, (): RadialItem[] => {
         { label: 'Other timer…', text: 'Timer', action: () => void shell.openPlanner('timer') },
       ],
     },
-    ...(codingOn || chatOn
-      ? [{ label: holo.collapsed ? 'Show chat' : 'Hide chat', icon: ICONS.chat, action: () => holo.setCollapsed(!holo.collapsed) }]
-      : []),
     {
       label: 'More',
       icon: ICONS.more,
       children: () => [
+        {
+          label: 'Furniture',
+          icon: ICONS.couch,
+          children: () => [
+            { label: settings.couch ? 'Has a couch' : 'No couch', icon: ICONS.couch, active: () => settings.couch, stay: true, action: toggle('couch') },
+            { label: settings.sideTable ? 'Side table: on' : 'Side table: off', icon: ICONS.table, active: () => settings.sideTable, stay: true, action: toggle('sideTable') },
+          ],
+        },
         {
           label: settings.lockPosition ? 'Unlock position' : 'Lock position',
           icon: settings.lockPosition ? ICONS.lock : ICONS.unlock,
@@ -799,6 +1542,12 @@ const radial = createRadial(document.body, (): RadialItem[] => {
           stay: true,
           action: toggle('lockPosition'),
         },
+        ...(codingOn || chatOn
+          ? []
+          : [
+              { label: peek ? 'Come out' : 'Hide at the edge', icon: ICONS.hide, action: () => void (peek ? popOut() : tuckNearest()) },
+              { label: 'Hop onto a window', icon: ICONS.sit, action: () => void hopOntoWindow().then((ok) => !ok && bubble.say('No window to jump on nearby…')) },
+            ]),
         { label: 'Hide Eyecandy', icon: ICONS.hide, action: () => void shell.hide() },
         { label: 'Settings', icon: ICONS.settings, action: () => void shell.openSettings() },
         { label: 'Quit Eyecandy', icon: ICONS.power, danger: true, confirm: true, action: () => void shell.quit() },
@@ -827,6 +1576,10 @@ canvas.addEventListener(
 // M opens the menu (when her window has focus).
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest?.('input, textarea')) return;
+  if ((e.key === 't' || e.key === 'T') && !radial.isOpen()) talk();
+  if ((e.key === 'h' || e.key === 'H') && !radial.isOpen()) void (peek ? popOut() : tuckNearest());
+  if ((e.key === 'j' || e.key === 'J') && !radial.isOpen()) void hopOntoWindow().then((ok) => !ok && bubble.say('No window to jump on nearby…'));
+  if (e.key === 'Escape' && !radial.isOpen() && (player.speaking || attentive())) hush();
   if ((e.key === 'm' || e.key === 'M') && !radial.isOpen()) radial.open(canvas.clientWidth / 2, canvas.clientHeight * 0.42);
 });
 
@@ -841,6 +1594,10 @@ setupInteraction(canvas, {
     avatar?.reactions.pat(nowS(), at);
   },
   poke: (at) => {
+    if (peek) {
+      void popOut();
+      return;
+    }
     avatar?.mood.poke();
     avatar?.reactions.poke(nowS(), at);
   },
@@ -868,6 +1625,7 @@ setupInteraction(canvas, {
       if (tucked) return;
       const sat = await sitDown('near');
       if (!sat) a.reactions.land(nowS());
+      if (chatWin()) void shell.raiseChat();
     });
   },
   startWindowDrag: () => {
@@ -891,16 +1649,26 @@ canvas.addEventListener('pointermove', () => {
 
 onCursor((p) => {
   lastCursor = p;
-  peekCursor(p);
   avatar?.look.setCursor(p);
 });
 onWindowMoved((x) => avatar?.grab.windowMoved(x, nowS()));
+// The chat window (chat mode in its own window) passes on what needs her.
+shell.listen<{ kind: string; item?: SessionItem }>('chat-hook', (h) => {
+  touched();
+  if (h.kind === 'sent') {
+    lastUserMessage = wallS();
+    avatar?.reactions.nod(nowS());
+  } else if (h.kind === 'typing') userTypingUntil = performance.now() / 1000 + 1.2;
+  else if (h.kind === 'talk') talk();
+  else if (h.kind === 'hush') hush();
+  else if (h.kind === 'resume' && h.item) void continueSession(h.item);
+});
 shell.listen('perch-lost', () => {
   const a = avatar;
   if (!a?.sit.sitting) return;
   a.sit.end();
   a.face.show('surprised', 1, 0.8, nowS());
-  a.reactions.land(nowS());
+  void fallToBottom();
 });
 shell.listen('avatar-hide', () => void popTo(0, 0.22));
 shell.listen('avatar-show', () => void popTo(1, 0.45));
@@ -926,36 +1694,75 @@ async function start() {
       return;
     }
     if (next.chatMode !== prev.chatMode && !next.codingMode) setChat(next.chatMode);
+    // Switched between the chat window and the panel while chatting: reopen the chat.
+    if (next.chatWindow !== prev.chatWindow && chatOn) {
+      setChat(false);
+      setChat(true);
+    }
     if (next.codingMode !== prev.codingMode) {
       if (next.codingMode) chatOn = false;
       setCoding(next.codingMode);
     }
     else if (
-      codingOn &&
-      (next.agentCwd !== prev.agentCwd || next.agentModel !== prev.agentModel || next.desktopControl !== prev.desktopControl)
+      (codingOn || chatOn || next.voiceEnabled) &&
+      (next.agentCwd !== prev.agentCwd ||
+        next.agentModel !== prev.agentModel ||
+        next.desktopControl !== prev.desktopControl ||
+        next.provider !== prev.provider ||
+        next.providerUrl !== prev.providerUrl ||
+        next.systemPrompt !== prev.systemPrompt ||
+        next.activeProfile !== prev.activeProfile ||
+        JSON.stringify([next.mcpServers, next.tools, next.access]) !== JSON.stringify([prev.mcpServers, prev.tools, prev.access]))
     ) {
       configureAgent();
-      holo.show(character.name, next.agentCwd || '~', character.couchColor);
+      if (codingOn || chatOn) holo.show(character.name, next.agentCwd || '~', character.couchColor, chatOn && !codingOn);
     }
-    if (next.character !== prev.character) refreshCharacter(true).then(configureAgent).catch(showError);
-    else if (next.couch !== prev.couch || next.sideTable !== prev.sideTable) {
+    if (next.character !== prev.character) {
+      // The new character's voice and name are sent once their profile is loaded.
+      refreshCharacter(true)
+        .then(() => {
+          configureAgent();
+          configureVoice();
+        })
+        .catch(showError);
+    } else if (next.couch !== prev.couch || next.sideTable !== prev.sideTable) {
       syncFurniture();
       // Turning the couch (or table) on from the menu means "sit on it now".
       if ((next.couch && !prev.couch) || (next.sideTable && !prev.sideTable)) startLounging();
     }
+    if (next.character === prev.character) configureVoice();
+    if (next.chatCollapsed !== prev.chatCollapsed) holo.setCollapsed(next.chatCollapsed);
+    if (next.voiceEnabled !== prev.voiceEnabled) {
+      holo.setVoice(true, false);
+      if (!next.voiceEnabled) {
+        player.stop();
+        micIndicator.hidden = true;
+        voiceState = 'off';
+      }
+    }
   });
-  onCharactersChanged(() => refreshCharacter(false).catch(showError));
+  onCharactersChanged(() => refreshCharacter(false).then(configureVoice).catch(showError));
   characterList = await listCharacters();
   character = findCharacter(characterList, settings.character);
-  if (DEMO && new URLSearchParams(location.search).has('coding')) settings = { ...settings, codingMode: true };
+  if (DEMO) {
+    // `&coding` / `&chat` open those modes; `&collapsed` hides the chat panel (dock beside her).
+    const q = new URLSearchParams(location.search);
+    if (q.has('coding')) settings = { ...settings, codingMode: true };
+    else if (q.has('chat')) settings = { ...settings, chatMode: true };
+    if (q.has('collapsed')) settings = { ...settings, chatCollapsed: true };
+    if (q.has('voice')) settings = { ...settings, voiceEnabled: true };
+  }
   if (DEMO) {
     // `&model=models/x.vrm` loads a specific bundled model in the pose demo.
     const m = new URLSearchParams(location.search).get('model');
     if (m) character = { ...character, model: { kind: 'bundled', path: m } };
   }
   await mount(character.model);
+  holo.setCollapsed(settings.chatCollapsed);
+  holo.setVoice(true, false);
   if (settings.codingMode) setCoding(true);
   else if (settings.chatMode) setChat(true);
+  if (!DEMO) configureVoice();
 
   if (import.meta.env.DEV && location.search.includes('demo=') && avatar) {
     const { runDemo } = await import('./debug/demo');
@@ -964,9 +1771,50 @@ async function start() {
     const c = q.get('cursor')?.split(',').map(Number);
     if (c?.length === 2) lastCursor = { x: c[0], y: c[1] };
     // `&agent=thinking|working|waiting` fakes the assistant state; `&walk=1|-1`
-    // walks in place; `&gear=visor|headband` picks the focus gear.
+    // walks in place.
     const ag = q.get('agent') as AgentState | null;
     if (ag) agentState = ag;
+    // `&voice=listening|hearing|...` shows a voice state (mic indicator, pose, bubble).
+    // `&continue` fills the panel with a sample earlier session and the session picker.
+    if (q.has('continue')) {
+      const now = Date.now();
+      holo.history([
+        { role: 'user', text: 'Can you look at why the build fails on the renderer?' },
+        { role: 'tool', text: 'Bash pnpm typecheck' },
+        { role: 'assistant', text: 'Found it: `holo.ts` imports a type that moved. Fixed the import, typecheck passes now.' },
+        { role: 'user', text: 'nice, commit it', voice: true },
+        { role: 'assistant', text: 'Committed on `eyecandy-mvp`. Want me to push?' },
+      ]);
+      const items = [
+        { id: 'a', title: 'Fix the renderer build', cwd: '/home/me/project-ec', updated: now - 3600e3, branch: 'eyecandy-mvp', eyecandy: true },
+        { id: 'b', title: 'Plan the week', cwd: '/home/me', updated: now - 26 * 3600e3, eyecandy: true },
+        { id: 'c', title: 'Motion graphic video', cwd: '/home/me/ZEXVRO', updated: now - 3 * 86400e3, eyecandy: false },
+      ];
+      holo.showSessions(items);
+      if (q.get('continue') === 'picker') (document.querySelector('.holo-continue') as HTMLButtonElement)?.click(), holo.showSessions(items);
+    }
+    // `&peek=left|right|bottom|corner-left|corner-right` shows the hiding pose (the window stays put).
+    const pk = q.get('peek');
+    if (pk) {
+      const sx = pk.includes('left') ? -1 : pk.includes('right') ? 1 : 0;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const g = { x: 0, y: 0, w, h, monX: 0, monY: 0, monW: w, monH: h, workX: 0, workY: 0, workW: w, workH: h };
+      const bottom = pk === 'bottom' || pk.startsWith('corner');
+      if (avatar) {
+        peek = planTuck(avatar, g, sx as -1 | 0 | 1, bottom);
+        // `&lean=1` holds her leaning out; otherwise she stays tucked away.
+        if (q.has('lean')) peek.noticeUntil = peek.lookUntil = Infinity;
+        else peek.nextLook = Infinity;
+      }
+    }
+    // `&antic=blowKiss|hum|peekaboo|dance|sneeze` plays one from the start.
+    const an = q.get('antic') as Antic | null;
+    if (an && avatar) avatar.antics.play(an, nowS());
+    // `&music` pretends music is playing (headphones go on, groove).
+    if (q.has('music')) media = { playing: true, player: 'demo', artist: '', title: 'Demo song' };
+    const vs = q.get('voice') as VoiceState | null;
+    if (vs) showVoiceState(vs, true);
     const wk = q.get('walk');
     if (wk) stroll.demoWalk(Number(wk));
     if (q.has('nocolliders')) avatar.cloth.demoNoColliders(avatar.vrm, !q.has('nothighs'));
@@ -990,8 +1838,6 @@ async function start() {
     }
     const act = q.get('act');
     if (act) avatar.life.demoAct(act, 100);
-    const gr = q.get('gear') as Settings['focusGear'] | null;
-    if (gr) settings = { ...settings, focusGear: gr };
     // `&emote=tag` shows an emotion at the start of the demo.
     const em = q.get('emote') as EmotionTag | null;
     if (em) avatar.emotions.show(em, 100);
@@ -1053,8 +1899,18 @@ function frame(now: number, dt: number) {
   popper.position.y = codingOn ? Math.sin(wall * 1.6) * 0.012 * (framing.height / 1.6) : 0;
   // In coding mode she appears in the left part of the window, the display takes the
   // right: shift the view (not her body, which would swing her skirt and hair).
-  const panelPx = codingOn ? 460 : chatOn ? 380 : 0;
+  const collapsed = holo.collapsed;
+  // Must match windows.rs panel_width: the panel's room is not scaled with her, the
+  // keyboard room (panel hidden) is.
+  const panelPx = codingOn ? (collapsed ? 140 * settings.scale : 460) : chatPanel() ? (collapsed ? 0 : 380) : 0;
   const targetShift = -panelPx / 2; // display on the left, she on the right
+  // The window itself just changed width (panel shown/hidden): jump, so she stays put.
+  if (canvas.clientWidth !== lastCanvasW) {
+    lastCanvasW = canvas.clientWidth;
+    viewShift = targetShift;
+    applyViewShift();
+    camera.updateProjectionMatrix();
+  }
   if (Math.abs(targetShift - viewShift) > 0.3) {
     viewShift += (targetShift - viewShift) * Math.min(1, dt * 6);
     applyViewShift();
@@ -1077,7 +1933,11 @@ function frame(now: number, dt: number) {
       ? desk.focus === 'keys' && a.typing.pausing
         ? 'panel'
         : desk.focus
-      : chatOn && (wallNow < userTypingUntil || agentState === 'thinking' || agentState === 'working')
+      : attentive() || player.speaking
+        ? 'user'
+        : chatWin() && (wallNow < userTypingUntil || agentState === 'thinking' || agentState === 'working')
+        ? 'keys'
+        : chatPanel() && (wallNow < userTypingUntil || agentState === 'thinking' || agentState === 'working')
         ? 'panel'
         : chatOn && agentState === 'waiting'
           ? 'user'
@@ -1089,6 +1949,43 @@ function frame(now: number, dt: number) {
   if (a.reach.holding) a.mood.holdingCursor(dt);
   a.mood.update(now, dt, idleFor, a.face, a.emotions, a.grab.held || a.reactions.isBusy());
   a.reach.update(now, dt, a.pose, cursorInFront(a), settings.reachCursor && !a.grab.held && !codingOn);
+  // Talking: the mouth follows her voice (how loud = how open; the spectrum picks the
+  // shape), with the small head movements people make while speaking.
+  const mouth = player.mouth(dt);
+  if (mouth.open > 0.02) {
+    const o = Math.min(1, mouth.open);
+    a.face.want('aa', o * (0.35 + 0.6 * mouth.aa));
+    a.face.want('oh', o * mouth.oh * 0.8);
+    a.face.want('ou', o * mouth.ou * 0.85);
+    a.face.want('ee', o * mouth.ee * 0.75);
+    a.face.want('ih', o * mouth.ih * 0.7);
+    a.pose.add('head', Math.sin(now * 4.7) * 0.03 * o + 0.015 * o, Math.sin(now * 1.3) * 0.025, Math.sin(now * 2.1) * 0.018 * o);
+    a.pose.add('neck', Math.sin(now * 3.1 + 1) * 0.012 * o, 0, 0);
+  }
+  if (player.speaking) a.face.want('happy', 0.12);
+  // Listening: a hand cupped to her ear, head tilted toward you; small nods while you talk.
+  if (attentive() && !a.grab.held) {
+    a.ik.request('right', { frame: 'head', pos: [-0.1, 0.01, -0.005], pole: [-1, -0.5, -0.4], weight: 1, exit: 'side' });
+    const nodding = voiceState === 'hearing' ? Math.max(0, Math.sin(now * 3.4)) * 0.05 : 0;
+    a.pose.add('head', nodding, 0, -0.1);
+    a.face.want('relaxed', 0.25);
+  }
+  // Music: headphones on (both hands), then she grooves and sings along now and then.
+  a.phones.setAccent(character.couchColor);
+  a.phones.setWanted(musicOn());
+  a.phones.update(now, dt, a.pose, a.ik, a.face, {
+    free: !a.grab.held && !a.reactions.isBusy() && !attentive() && !a.reach.holding,
+    seated: a.sit.seated > 0.5 || codingOn,
+    talking: player.speaking || attentive(),
+    beat: BEAT,
+  });
+  // Cute antics: now and then on her own when nothing else is going on.
+  const quiet =
+    !DEMO && !a.grab.held && !peek && !a.reactions.isBusy() && !attentive() && !player.speaking && !stroll.walking && !a.phones.handsBusy &&
+    !(codingOn && (agentState === 'thinking' || agentState === 'working' || agentState === 'waiting')) && !radial.isOpen();
+  a.antics.maybeStart(now, character.behaviour.energy, quiet, !a.sit.sitting && !codingOn && !lounging);
+  if (a.grab.held || peek) a.antics.stop();
+  a.antics.update(now, dt, a.pose, a.ik, a.face);
   // Holo cards for the assistant's work: she handles them; typing yields those hands.
   a.cards.accent = character.couchColor === '#3d4466' ? '#5fe3ff' : character.couchColor;
   a.cards.setScale(framing.height / 1.6);
@@ -1098,8 +1995,8 @@ function frame(now: number, dt: number) {
     a.vrm.humanoid.getNormalizedBoneNode('spine');
   const cardHands = a.cards.update(now, dt, a.pose, chestBone ? chestBone.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 1.2, 0));
   const handsBusy = {
-    left: Math.max(desk?.handsBusy.left ?? 0, cardHands.left),
-    right: Math.max(desk?.handsBusy.right ?? 0, cardHands.right),
+    left: Math.max(desk?.handsBusy.left ?? 0, cardHands.left, a.phones.handsBusy || a.antics.handsBusy.left ? 1 : 0),
+    right: Math.max(desk?.handsBusy.right ?? 0, cardHands.right, attentive() || a.phones.handsBusy || a.antics.handsBusy.right ? 1 : 0),
   };
   a.typing.update(now, dt, a.pose, keyboard, codingOn && !a.grab.held, desk?.typing ?? 0, handsBusy);
   const yawBefore = popper.rotation.y;
@@ -1112,9 +2009,6 @@ function frame(now: number, dt: number) {
   const yawSpeed = dt > 0 ? Math.abs(popper.rotation.y - yawBefore) / dt : 0;
   const sitting = a.sit.seated > 0.01 && a.sit.seated < 0.99 ? 0.8 : 0;
   a.cloth.update(dt, Math.max(yawSpeed / 2.5, sitting), a.sit.seated, popper.rotation.y);
-  // Focus gear while the assistant thinks or works.
-  a.gear.setKind(settings.focusGear, character.couchColor);
-  a.gear.update(dt, codingOn && (agentState === 'thinking' || agentState === 'working') && !a.grab.held);
   // Strolling (idle, standing, not busy).
   const canStroll =
     !DEMO && settings.stroll && !codingOn && !chatOn && !peek && !lounging && !a.sit.sitting && !a.grab.held && !radial.isOpen() && !DEMO && !a.reactions.isBusy();
@@ -1124,17 +2018,16 @@ function frame(now: number, dt: number) {
   stroll.update(now, dt, a.pose, pxPerMetre);
   // In chat mode she stands turned a little toward the panel on the left.
   if (!a.grab.held) {
-    chatYaw += ((chatOn && !stroll.walking ? -0.35 : 0) - chatYaw) * Math.min(1, dt * 3);
-    peekYaw += ((peek ? -peek.side * 0.75 : 0) - peekYaw) * Math.min(1, dt * 4);
+    chatYaw += ((chatPanel() && !stroll.walking ? -0.35 : 0) - chatYaw) * Math.min(1, dt * 3);
+    // Hiding: turned a little in toward the screen; leaning and peeking in updatePeek.
+    const wantYaw = peek ? -peek.sx * (peek.bottom ? 0.3 : 0.35) : 0;
+    peekYaw += (wantYaw - peekYaw) * Math.min(1, dt * 4);
     a.rig.rotation.y = stroll.yaw + chatYaw + peekYaw;
-    if (peek) {
-      // Lean out to look, then back.
-      const lean = Math.max(0, Math.sin(now * 0.9)) * 0.18;
-      a.pose.add('spine', 0, 0, peek.side * lean);
-      a.pose.add('neck', 0, 0, peek.side * lean * 0.5);
-    }
+    if (peek) updatePeek(peek, a, now, dt);
   }
   autonomy(now);
+  life(now);
+  jumpPose(a, now);
   const worldPerPx = (framing.height * MARGIN) / (canvas.clientHeight * window.devicePixelRatio);
   a.grab.update(now, dt, a.pose, worldPerPx, settings.swing);
   a.pose.apply(a.vrm);
@@ -1145,6 +2038,14 @@ function frame(now: number, dt: number) {
   a.vrm.update(dt);
   const hs = headOnScreen(a);
   bubble.anchor(hs.x, hs.y);
+  if (holo.collapsed && (codingOn || chatOn)) {
+    // The collapsed chat dock floats just left of her chest (the side the panel was on).
+    const c = (chestBone ? chestBone.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 1.2, 0)).project(camera);
+    const cx = ((c.x + 1) / 2) * canvas.clientWidth;
+    const cy = ((1 - c.y) / 2) * canvas.clientHeight;
+    // At the desk it goes past the keyboard's end.
+    holo.anchorDock(cx - (codingOn ? 165 : 95) * (canvas.clientHeight / 600), cy);
+  }
   renderer.render(scene, camera);
 }
 

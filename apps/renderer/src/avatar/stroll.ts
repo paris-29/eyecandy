@@ -35,6 +35,7 @@ export class Stroll {
   private next = rand(25, 50);
   private sendAt = 0;
   private pending: { x: number; y: number } | null = null;
+  private arrive: (() => void) | null = null;
 
   constructor(
     private geometry: () => Promise<Geometry | null>,
@@ -48,6 +49,9 @@ export class Stroll {
 
   stop() {
     this.walking = false;
+    const done = this.arrive;
+    this.arrive = null;
+    done?.();
   }
 
   /** Dev demo: walk in place (the window is not moved). */
@@ -58,6 +62,35 @@ export class Stroll {
     this.walking = true;
     this.yaw = dir * TURN;
     this.moveTo = async () => {};
+  }
+
+  /** Walks from window x `fromX` to `toX` (may be off the screen); resolves on arrival or stop. */
+  walkTo(fromX: number, y: number, toX: number): Promise<void> {
+    this.stop();
+    const d = toX - fromX;
+    if (Math.abs(d) < 4) return Promise.resolve();
+    this.dir = d > 0 ? 1 : -1;
+    this.distance = Math.abs(d);
+    this.walked = 0;
+    this.origin = { x: fromX, y };
+    this.walking = true;
+    return new Promise((r) => (this.arrive = r));
+  }
+
+  /** Walks now (asked to): `dir` -1 left / 1 right, up to `want` px, as far as there is room. */
+  async walkNow(dir: -1 | 1, want = 320): Promise<boolean> {
+    if (this.walking) return false;
+    const g = await this.geometry();
+    if (!g) return false;
+    const room = dir > 0 ? g.monX + g.monW - g.w - 10 - g.x : g.x - (g.monX + 10);
+    const distance = Math.min(want, room);
+    if (distance < 40) return false;
+    this.dir = dir;
+    this.distance = distance;
+    this.walked = 0;
+    this.origin = { x: g.x, y: g.y };
+    this.walking = true;
+    return true;
   }
 
   /** Starts a walk if the timer is up. `energy` makes livelier characters stroll more. */
@@ -100,6 +133,9 @@ export class Stroll {
       if (this.walked >= this.distance) {
         this.walked = this.distance;
         this.walking = false;
+        const done = this.arrive;
+        this.arrive = null;
+        done?.();
       }
       // Move the window at most ~30 times a second.
       this.pending = { x: this.origin.x + this.dir * this.walked, y: this.origin.y };

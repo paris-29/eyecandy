@@ -1,0 +1,61 @@
+@import '../settings/settings.css';
+
+main { display: flex; flex-direction: column; height: 100vh; max-width: 560px; padding: 18px 20px 16px; }
+.steps { display: flex; gap: 6px; margin: 2px 0 16px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: #3a3145; }
+.steps i.done { background: var(--accent); }
+.page { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.page h1 { margin: 0 0 6px; font-size: 21px; font-weight: 650; }
+.page > p { margin: 0 0 16px; color: var(--muted); }
+.field { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; }
+.field label { font-weight: 550; }
+.field .hint { color: var(--muted); font-size: 12.5px; }
+.field input, .field textarea, .field select {
+  font: inherit; color: var(--text); background: #2e2638; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+}
+.field textarea { min-height: 120px; resize: vertical; }
+.field input:focus, .field textarea:focus, .field select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; text-align: left;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; cursor: pointer;
+}
+.card:hover { border-color: rgba(255, 122, 182, 0.5); }
+.card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.card b { font-size: 15px; }
+.card small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.card .dot { width: 12px; height: 12px; border-radius: 50%; }
+.brains .card { flex-direction: row; align-items: flex-start; gap: 10px; }
+.brains { grid-template-columns: 1fr; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.chip { font-size: 12px; padding: 4px 9px; border-radius: 999px; background: #2e2638; border: 1px solid var(--line); cursor: pointer; }
+.chip:hover { border-color: var(--accent); }
+.inline { display: flex; gap: 8px; align-items: center; }
+.inline input { flex: 1; }
+.status { font-size: 12.5px; color: var(--muted); min-height: 18px; }
+.status.ok { color: #7fe0a0; }
+.status.bad { color: var(--danger); }
+.summary { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.summary div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.summary span { color: var(--muted); }
+
+footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); margin-top: 12px; }
+footer .primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650; padding: 8px 18px; }
+footer .ghost { background: none; border-color: transparent; color: var(--muted); }
+
+.card.add { border-style: dashed; justify-content: center; }
+.chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.dropzone {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 18px; margin: 4px 0 14px;
+  border: 2px dashed rgba(255, 122, 182, 0.45); border-radius: 12px; background: rgba(255, 122, 182, 0.05); cursor: pointer; text-align: center;
+}
+.dropzone small { color: var(--muted); }
+.dropzone.over { background: rgba(255, 122, 182, 0.15); border-color: var(--accent); }
+.dropzone.has { border-style: solid; border-color: #7fe0a0; background: rgba(127, 224, 160, 0.06); }
+.creator { margin-top: 14px; }
+.creator-actions { display: flex; justify-content: flex-end; gap: 10px; margin: 8px 0 4px; }
+.creator-actions .primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650; padding: 8px 18px; }
+.creator-actions .ghost { background: none; border-color: transparent; color: var(--muted); }
+.inline select { flex: 1; }
+.field input[type='color'] { width: 72px; height: 34px; padding: 3px; cursor: pointer; }

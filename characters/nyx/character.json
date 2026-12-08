@@ -8,6 +8,10 @@
   },
   "placeholder": "models/AvatarSample_D.vrm",
   "couchColor": "#3d4466",
+  "voice": {
+    "id": 21,
+    "speed": 0.95
+  },
   "behaviour": {
     "energy": 0.3,
     "expressiveness": 0.7,

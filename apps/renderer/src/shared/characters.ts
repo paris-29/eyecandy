@@ -46,6 +46,8 @@ export interface Character {
   persona: string;
   /** Upholstery colour of their couch. */
   couchColor: string;
+  /** Speaking voice: a Kokoro speaker (see shared/voices.ts) and speed. */
+  voice: { id: number; speed: number };
   behaviour: Behaviour;
   /** Ships with Eyecandy (from characters/). */
   builtin: boolean;
@@ -90,6 +92,10 @@ export function normalize(raw: Record<string, unknown>, extra: Partial<Character
     model,
     placeholder: typeof raw.placeholder === 'string' ? raw.placeholder : null,
     persona: typeof raw.persona === 'string' ? raw.persona : '',
+    voice: (() => {
+      const v = (raw.voice ?? {}) as Record<string, unknown>;
+      return { id: Math.round(clamp(v.id, 0, 27, 3)), speed: clamp(v.speed, 0.7, 1.4, 1) };
+    })(),
     couchColor:
       typeof raw.couchColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.couchColor) ? raw.couchColor : '#8a6f9e',
     behaviour: {

@@ -33,6 +33,29 @@ pub fn perch(app: AppHandle, state: tauri::State<PerchState>, seat_x: f64, seat_
     false
 }
 
+/// Window top edges on the active workspace she could jump onto (Hyprland only).
+#[derive(serde::Serialize)]
+pub struct Ledge {
+    address: String,
+    x: f64,
+    top: f64,
+    w: f64,
+    /// Her own chat window (she goes straight to it in chat mode).
+    chat: bool,
+}
+
+#[tauri::command]
+pub fn perch_targets() -> Vec<Ledge> {
+    #[cfg(target_os = "linux")]
+    if crate::platform::hyprland::detected() {
+        return crate::platform::hyprland::window_tops()
+            .into_iter()
+            .map(|(address, x, top, w, title)| Ledge { address, x, top, w, chat: title == crate::windows::CHAT_TITLE })
+            .collect();
+    }
+    Vec::new()
+}
+
 #[tauri::command]
 pub fn unperch(state: tauri::State<PerchState>) {
     state.stop();

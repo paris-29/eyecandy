@@ -69,6 +69,44 @@ pub fn setup_dialog(title: &'static str, (w, h): (u32, u32)) {
     });
 }
 
+/// The chat window: floating and pinned, `(w, h)`, left edge at `left`, standing on the same
+/// ground as her (`feet_y`).
+pub fn setup_chat(title: &'static str, (w, h): (u32, u32), left: f64, feet_y: f64) {
+    std::thread::spawn(move || {
+        let Some(addr) = wait_for(title, Duration::from_secs(5)) else {
+            return;
+        };
+        let win = format!("address:{addr}");
+        let x = left.round();
+        let y = (feet_y - f64::from(h)).round();
+        let mut cmds = vec![
+            format!("dispatch setfloating {win}"),
+            format!("dispatch resizewindowpixel exact {w} {h},{win}"),
+        ];
+        if let Some(ws) = json(&["activeworkspace", "-j"]).and_then(|v| v["id"].as_i64()) {
+            cmds.push(format!("dispatch movetoworkspacesilent {ws},{win}"));
+        }
+        // A plain rectangle, like a terminal.
+        cmds.push(format!("dispatch setprop {win} rounding 0"));
+        cmds.push(format!("dispatch movewindowpixel exact {x} {y},{win}"));
+        cmds.push(format!("dispatch focuswindow {win}"));
+        batch(&cmds);
+        // GTK may re-place a new X11 window once; put it back.
+        std::thread::sleep(Duration::from_millis(400));
+        batch(&[format!("dispatch movewindowpixel exact {x} {y},{win}")]);
+        // Pinned like her (pinned windows draw above all others), so it can be in front of
+        // her, and it goes where she goes.
+        set_pinned(title, true);
+    });
+}
+
+/// Brings a window of ours to the front (focus + top of the floating stack).
+pub fn raise(title: &str) {
+    let Some(c) = client(title) else { return };
+    let win = format!("address:{}", c["address"].as_str().unwrap_or_default());
+    batch(&[format!("dispatch alterzorder top,{win}"), format!("dispatch focuswindow {win}")]);
+}
+
 /// `pin` is a toggle in Hyprland, so read the current state first.
 pub fn set_pinned(title: &str, pinned: bool) {
     let Some(c) = client(title) else { return };
@@ -79,7 +117,7 @@ pub fn set_pinned(title: &str, pinned: bool) {
 }
 
 /// Resize keeping the bottom-centre point fixed, so the avatar stays standing.
-pub fn resize_keep_bottom(title: &str, w: u32, h: u32) {
+pub fn resize_keep_bottom(title: &str, w: u32, h: u32, keep_right: bool) {
     let Some(c) = client(title) else { return };
     let (Some(x), Some(y), Some(ow), Some(oh)) =
         (c["at"][0].as_i64(), c["at"][1].as_i64(), c["size"][0].as_i64(), c["size"][1].as_i64())
@@ -87,7 +125,7 @@ pub fn resize_keep_bottom(title: &str, w: u32, h: u32) {
         return;
     };
     let (w, h) = (i64::from(w), i64::from(h));
-    let nx = x + (ow - w) / 2;
+    let nx = if keep_right { x + (ow - w) } else { x + (ow - w) / 2 };
     let ny = y + (oh - h);
     let win = format!("address:{}", c["address"].as_str().unwrap_or_default());
     batch(&[
@@ -223,7 +261,8 @@ pub fn find_surface(x: f64, y: f64, up: f64, down: f64) -> Option<Surface> {
         }
     };
     for c in clients() {
-        let ours = c["pid"].as_u64() == Some(pid);
+        // Our own windows are not seats, except the chat window (she sits on it).
+        let ours = c["pid"].as_u64() == Some(pid) && c["title"].as_str() != Some(crate::windows::CHAT_TITLE);
         let visible = c["mapped"].as_bool() == Some(true) && c["hidden"].as_bool() != Some(true);
         let fullscreen = c["fullscreen"].as_i64().unwrap_or(0) != 0 || c["fullscreen"].as_bool() == Some(true);
         if ours || !visible || fullscreen || c["workspace"]["id"].as_i64() != Some(ws_id) {
@@ -254,11 +293,48 @@ pub fn move_window(title: &str, x: f64, y: f64) -> bool {
     dispatch(&format!("movewindowpixel exact {} {},address:{addr}", x.round(), y.round()))
 }
 
-/// Where a window is now: `(x, y, workspace id)`, or `None` if it is gone.
+/// Where a window is now: `(x, y, workspace id)`, or `None` if it is gone. A window
+/// that went fullscreen or maximised counts as gone (there is no top edge to sit on).
 pub fn window_state(address: &str) -> Option<(f64, f64, i64)> {
     clients().into_iter().find(|c| c["address"].as_str() == Some(address)).and_then(|c| {
+        let full = c["fullscreen"].as_i64().unwrap_or(0) != 0 || c["fullscreen"].as_bool() == Some(true);
+        if full || c["hidden"].as_bool() == Some(true) {
+            return None;
+        }
         Some((c["at"][0].as_f64()?, c["at"][1].as_f64()?, c["workspace"]["id"].as_i64()?))
     })
+}
+
+/// Top edges she could jump onto: visible windows on the active workspace that are not
+/// ours (but the chat window is), not fullscreen. `(address, x, top, width, title)`.
+pub fn window_tops() -> Vec<(String, f64, f64, f64, String)> {
+    let pid = u64::from(std::process::id());
+    let Some(ws_id) = socket_request("j/activeworkspace")
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|w| w["id"].as_i64())
+    else {
+        return Vec::new();
+    };
+    clients()
+        .into_iter()
+        .filter(|c| {
+            let full = c["fullscreen"].as_i64().unwrap_or(0) != 0 || c["fullscreen"].as_bool() == Some(true);
+            (c["pid"].as_u64() != Some(pid) || c["title"].as_str() == Some(crate::windows::CHAT_TITLE))
+                && c["mapped"].as_bool() == Some(true)
+                && c["hidden"].as_bool() != Some(true)
+                && !full
+                && c["workspace"]["id"].as_i64() == Some(ws_id)
+        })
+        .filter_map(|c| {
+            Some((
+                c["address"].as_str()?.to_owned(),
+                c["at"][0].as_f64()?,
+                c["at"][1].as_f64()?,
+                c["size"][0].as_f64()?,
+                c["title"].as_str().unwrap_or_default().to_owned(),
+            ))
+        })
+        .collect()
 }
 
 pub fn active_workspace() -> Option<i64> {
@@ -267,22 +343,36 @@ pub fn active_workspace() -> Option<i64> {
 
 /// Our window's rect and the focused monitor's rect, in layout pixels:
 /// `(x, y, w, h, mon_x, mon_y, mon_w, mon_h)`.
-pub fn geometry(title: &str) -> Option<[f64; 8]> {
+/// The window's rect, then its monitor's rect, then that monitor's work area (minus bars),
+/// all in layout px. The monitor is the one under the window's centre, not the focused
+/// one, so this is right with several monitors.
+pub fn geometry(title: &str) -> Option<[f64; 12]> {
     let pid = u64::from(std::process::id());
     let c = clients()
         .into_iter()
         .find(|c| c["pid"].as_u64() == Some(pid) && c["title"].as_str() == Some(title))?;
+    let (x, y, w, h) = (c["at"][0].as_f64()?, c["at"][1].as_f64()?, c["size"][0].as_f64()?, c["size"][1].as_f64()?);
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let monitors: Value = serde_json::from_str(&socket_request("j/monitors")?).ok()?;
-    let m = monitors.as_array()?.iter().find(|m| m["focused"].as_bool() == Some(true))?;
-    let scale = m["scale"].as_f64().unwrap_or(1.0);
-    Some([
-        c["at"][0].as_f64()?,
-        c["at"][1].as_f64()?,
-        c["size"][0].as_f64()?,
-        c["size"][1].as_f64()?,
-        m["x"].as_f64()?,
-        m["y"].as_f64()?,
-        m["width"].as_f64()? / scale,
-        m["height"].as_f64()? / scale,
-    ])
+    let list = monitors.as_array()?;
+    let rect = |m: &Value| -> Option<[f64; 4]> {
+        let scale = m["scale"].as_f64().unwrap_or(1.0);
+        Some([m["x"].as_f64()?, m["y"].as_f64()?, m["width"].as_f64()? / scale, m["height"].as_f64()? / scale])
+    };
+    // Under the window's centre; else the nearest one; else the focused one.
+    let dist = |m: &Value| {
+        rect(m).map_or(f64::MAX, |[mx, my, mw, mh]| {
+            let dx = (mx - cx).max(0.0).max(cx - (mx + mw));
+            let dy = (my - cy).max(0.0).max(cy - (my + mh));
+            dx.hypot(dy)
+        })
+    };
+    let m = list
+        .iter()
+        .min_by(|a, b| dist(a).total_cmp(&dist(b)))
+        .or_else(|| list.iter().find(|m| m["focused"].as_bool() == Some(true)))?;
+    let [mx, my, mw, mh] = rect(m)?;
+    let r = |i: usize| m["reserved"][i].as_f64().unwrap_or(0.0);
+    let (rl, rt, rr, rb) = (r(0), r(1), r(2), r(3));
+    Some([x, y, w, h, mx, my, mw, mh, mx + rl, my + rt, mw - rl - rr, mh - rt - rb])
 }

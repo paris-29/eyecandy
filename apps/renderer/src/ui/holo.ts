@@ -1,6 +1,6 @@
 // The holographic display in coding mode: conversation log, tool activity,
 // permission cards and the input line. Pure DOM; talks to the app through hooks.
-import type { AgentState, ToUi } from '@eyecandy/protocol';
+import type { AgentState, HistoryItem, SessionItem, ToUi } from '@eyecandy/protocol';
 
 export interface HoloHooks {
   send(text: string): void;
@@ -8,9 +8,29 @@ export interface HoloHooks {
   reset(): void;
   close(): void;
   answer(id: string, decision: 'once' | 'session' | 'deny'): void;
+  /** Mic button: listen for one spoken request. */
+  talk(): void;
+  /** The panel was hidden or brought back by its own buttons. */
+  collapsed(collapsed: boolean): void;
   /** The user is typing (she glances at the panel). */
   typing(): void;
+  /** Asks for the recent sessions (answered with `showSessions`). */
+  sessions(): void;
+  /** Continue this session. */
+  resume(item: SessionItem): void;
 }
+
+/** "3 min ago", "yesterday", "5 Dec". */
+function ago(ms: number): string {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 90) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  if (s < 2 * 86400) return 'yesterday';
+  if (s < 7 * 86400) return `${Math.round(s / 86400)} days ago`;
+  return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+const folder = (cwd: string) => cwd.replace(/\/+$/, '').split(/[\\/]/).pop() || cwd;
 
 const STATUS: Record<AgentState, string> = {
   starting: 'Starting…',
@@ -52,31 +72,50 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
       <div class="holo-title"><b class="holo-name"></b><span class="holo-cwd"></span></div>
       <span class="holo-status"></span>
       <button class="holo-btn holo-stop" title="Stop (Esc)">Stop</button>
+      <button class="holo-btn holo-continue" title="Continue an earlier session" aria-label="Continue an earlier session">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg>
+      </button>
       <button class="holo-btn holo-new" title="Start a new conversation">New</button>
       <button class="holo-btn holo-min" title="Hide the chat (she keeps working)">–</button>
       <button class="holo-btn holo-close" title="Leave coding mode">✕</button>
     </header>
     <div class="holo-log" role="log" aria-live="polite"></div>
+    <div class="holo-picker" hidden><div class="picker-head">Continue a session</div><div class="picker-list"></div></div>
     <form class="holo-input">
       <span class="holo-prompt">›</span>
       <textarea rows="1" spellcheck="false" aria-label="Message"></textarea>
+      <button class="holo-btn holo-mic" type="button" title="Talk (voice, or press T)" aria-label="Talk" hidden>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3"/></svg>
+      </button>
       <button class="holo-btn holo-send" type="submit">Send</button>
     </form>`;
   root.appendChild(el);
-  // Collapsed form: a small tab that brings the chat back.
-  const tab = document.createElement('button');
-  tab.className = 'holo-tab';
+  // Collapsed form: a small dock right beside her (placed each frame by `anchorDock`)
+  // with a button that brings the chat back, and the mic when voice is on.
+  const tab = document.createElement('div');
+  tab.className = 'holo-dock';
   tab.hidden = true;
-  tab.innerHTML = '<span class="holo-dot"></span><span>Chat</span>';
+  tab.innerHTML = `
+    <button class="dock-chat" title="Show the chat" aria-label="Show the chat">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>
+      <span class="holo-dot"></span>
+    </button>
+    <button class="dock-mic" title="Talk" aria-label="Talk" hidden>
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3"/></svg>
+    </button>`;
   root.appendChild(tab);
   let collapsed = false;
-  const setCollapsed = (c: boolean) => {
+  const setCollapsed = (c: boolean, fromUser = false) => {
+    if (c === collapsed) return;
     collapsed = c;
     el.classList.toggle('collapsed', c);
     tab.hidden = !c || el.hidden;
-    if (!c) setTimeout(() => input.focus(), 50);
+    if (!c && !el.hidden) setTimeout(() => input.focus(), 50);
+    if (fromUser) hooks.collapsed(c);
   };
-  tab.addEventListener('click', () => setCollapsed(false));
+  (tab.querySelector('.dock-chat') as HTMLButtonElement).addEventListener('click', () => setCollapsed(false, true));
+  const dockMic = tab.querySelector('.dock-mic') as HTMLButtonElement;
+  dockMic.addEventListener('click', () => hooks.talk());
 
   const $ = <T extends HTMLElement>(s: string) => el.querySelector(s) as T;
   const log = $<HTMLDivElement>('.holo-log');
@@ -104,6 +143,50 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
   };
   setState('stopped');
 
+  // ---- Continue: recent sessions, and the earlier part of this one ----------------------
+  const picker = $<HTMLDivElement>('.holo-picker');
+  const pickerList = $<HTMLDivElement>('.picker-list');
+  const row = (it: SessionItem) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'session-row';
+    b.innerHTML = `<span class="s-title">${esc(it.title)}</span><span class="s-meta">${esc(folder(it.cwd))}${it.branch ? ` · ${esc(it.branch)}` : ''} · ${ago(it.updated)}</span>`;
+    b.title = it.cwd;
+    b.addEventListener('click', () => {
+      picker.hidden = true;
+      hooks.resume(it);
+    });
+    return b;
+  };
+  const showSessions = (items: SessionItem[]) => {
+    pickerList.replaceChildren();
+    const mine = items.filter((i) => i.eyecandy);
+    const other = items.filter((i) => !i.eyecandy);
+    const group = (label: string, list: SessionItem[]) => {
+      if (!list.length) return;
+      const h = document.createElement('div');
+      h.className = 'picker-group';
+      h.textContent = label;
+      pickerList.append(h, ...list.map(row));
+    };
+    group('Eyecandy', mine);
+    group('From Claude Code', other);
+    if (!items.length) pickerList.innerHTML = '<div class="picker-empty">No earlier sessions yet.</div>';
+  };
+  $<HTMLButtonElement>('.holo-continue').addEventListener('click', () => {
+    picker.hidden = !picker.hidden;
+    if (!picker.hidden) {
+      pickerList.innerHTML = '<div class="picker-empty">Loading…</div>';
+      hooks.sessions();
+    }
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !picker.hidden) {
+      picker.hidden = true;
+      e.stopPropagation();
+    }
+  });
+
   const submit = () => {
     const text = input.value.trim();
     if (!text) return;
@@ -130,6 +213,8 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
     hooks.typing();
   });
   stopBtn.addEventListener('click', () => hooks.interrupt());
+  const micBtn = $<HTMLButtonElement>('.holo-mic');
+  micBtn.addEventListener('click', () => hooks.talk());
   $<HTMLButtonElement>('.holo-new').addEventListener('click', () => {
     log.replaceChildren();
     streams.clear();
@@ -138,7 +223,7 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
     hooks.reset();
   });
   $<HTMLButtonElement>('.holo-close').addEventListener('click', () => hooks.close());
-  $<HTMLButtonElement>('.holo-min').addEventListener('click', () => setCollapsed(true));
+  $<HTMLButtonElement>('.holo-min').addEventListener('click', () => setCollapsed(true, true));
 
   const handle = (m: ToUi) => {
     switch (m.type) {
@@ -228,6 +313,53 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
     handle,
     note(text: string) {
       add('system', esc(text));
+    },
+    /** Fills the session picker (and the welcome card, when the log is empty). */
+    showSessions(items: SessionItem[]) {
+      showSessions(items);
+      if (!log.childElementCount && items.length) {
+        const card = add('welcome', '<div class="w-title">Pick up where you left off</div>');
+        card.append(...items.slice(0, 3).map(row));
+        const hint = document.createElement('div');
+        hint.className = 'w-hint';
+        hint.textContent = 'Or just type to start something new.';
+        card.append(hint);
+      }
+    },
+    /** Shows the earlier messages of the session being continued, dimmed. */
+    history(items: HistoryItem[]) {
+      log.replaceChildren();
+      streams.clear();
+      tools.clear();
+      if (!items.length) return;
+      for (const it of items) {
+        if (it.role === 'user') add(`user past${it.voice ? ' voice' : ''}`, esc(it.text));
+        else if (it.role === 'assistant') add('assistant past', md(it.text));
+        else add('tool ok past', `<span class="tool-name">${esc(it.text.split(' ')[0])}</span> ${esc(it.text.split(' ').slice(1).join(' '))}`);
+      }
+      add('divider', '<span>continued</span>');
+    },
+    clear() {
+      log.replaceChildren();
+      streams.clear();
+      tools.clear();
+    },
+    /** Something you said out loud (shown like a typed message). */
+    heard(text: string) {
+      add('user voice', esc(text));
+    },
+    /** Shows the mic button only when voice is on; `listening` highlights it. */
+    setVoice(on: boolean, listening: boolean) {
+      micBtn.hidden = !on;
+      micBtn.classList.toggle('listening', listening);
+      dockMic.hidden = !on;
+      dockMic.classList.toggle('listening', listening);
+    },
+    /** Puts the collapsed dock at (x, y) in window px (beside her). */
+    anchorDock(x: number, y: number) {
+      if (tab.hidden) return;
+      tab.style.left = `${Math.max(22, Math.min(innerWidth - 22, x))}px`;
+      tab.style.top = `${Math.max(30, Math.min(innerHeight - 90, y))}px`;
     },
     get state() {
       return state;

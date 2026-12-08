@@ -4,9 +4,12 @@
 mod agent;
 mod characters;
 mod cursor;
+mod media;
+mod memory;
 mod models;
 mod perch;
 mod planner;
+mod secrets;
 mod platform;
 mod settings;
 mod windows;
@@ -21,6 +24,7 @@ fn main() {
     platform::prepare_env(&saved.gpu);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(SettingsState(Mutex::new(saved.clone())))
         .manage(perch::PerchState::default())
         .manage(agent::AgentState::default())
@@ -49,11 +53,29 @@ fn main() {
             windows::gpu_info,
             windows::avatar_geometry,
             windows::avatar_move_to,
+            media::get_media,
+            perch::perch_targets,
+            windows::open_chat,
+            windows::close_chat,
+            windows::raise_chat,
+            secrets::set_api_key,
+            secrets::has_api_key,
+            secrets::set_secret,
+            secrets::secret_names,
+            memory::get_memory,
+            memory::save_memory,
+            windows::open_setup,
         ])
         .setup(move |app| {
             windows::setup_avatar(app.handle(), &saved);
             windows::setup_tray(app.handle());
             cursor::spawn_feed(app.handle().clone());
+            media::spawn_watch(app.handle().clone());
+            // First run: the setup window (character, brain, options).
+            if !saved.setup_done {
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move { windows::open_setup(app, None).await });
+            }
             // `eyecandy --settings` opens the settings window at launch.
             if std::env::args().any(|a| a == "--settings") {
                 windows::open_settings_window(app.handle());

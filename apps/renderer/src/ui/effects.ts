@@ -17,6 +17,8 @@ export interface Effects {
   hearts(at: { x: number; y: number }): void;
   exclaim(at: { x: number; y: number }): void;
   anger(at: { x: number; y: number }): void;
+  /** A music note floating up (she is singing along). */
+  notes(at: { x: number; y: number }): void;
 }
 
 export function createEffects(layer: HTMLElement): Effects {
@@ -49,6 +51,10 @@ export function createEffects(layer: HTMLElement): Effects {
     },
     anger({ x, y }) {
       spawn('fx-anger', ANGER, x + 30, y - 30);
+    },
+    notes({ x, y }) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      spawn('fx-note', Math.random() < 0.5 ? '♪' : '♫', x + side * (18 + Math.random() * 16), y + 18, 0, side * (14 + Math.random() * 20));
     },
   };
 }
