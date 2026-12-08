@@ -891,6 +891,9 @@ window.setInterval(() => {
   }
 }, 5000);
 
+// `eyecandy --talk` / `--hush` from a hotkey or a headset button (single instance relays them).
+shell.listen('avatar-talk', () => talk());
+shell.listen('avatar-hush', () => hush());
 // The Planner window's "Run now".
 shell.listen<{ id: string }>('routine-run', (p) => void runRoutine(p.id, true));
 

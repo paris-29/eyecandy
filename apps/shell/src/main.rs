@@ -17,6 +17,7 @@ mod windows;
 use std::sync::Mutex;
 
 use settings::SettingsState;
+use tauri::Emitter;
 use tauri::Manager;
 
 fn main() {
@@ -25,7 +26,17 @@ fn main() {
 
     tauri::Builder::default()
         // One Eyecandy at a time: starting it again (e.g. from the app launcher) opens Settings.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| windows::open_settings_window(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // `eyecandy --talk` (bind it to a hotkey or a headset button): she listens.
+            // `eyecandy --hush`: she stops talking. Anything else opens Settings.
+            if args.iter().any(|a| a == "--talk") {
+                let _ = app.emit("avatar-talk", ());
+            } else if args.iter().any(|a| a == "--hush") {
+                let _ = app.emit("avatar-hush", ());
+            } else {
+                windows::open_settings_window(app)
+            }
+        }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(SettingsState(Mutex::new(saved.clone())))
         .manage(perch::PerchState::default())
