@@ -7,7 +7,7 @@ import { ArmIK } from './avatar/ik';
 import { Sit } from './avatar/sit';
 import { Reach } from './avatar/reach';
 import { Emotions, EMOTIONS, type EmotionTag } from './avatar/emotions';
-import { EMOTION_FOR_POSE, MoodPoses, POSE_FOR_EMOTION, type MoodPose } from './avatar/moodPoses';
+import { EMOTION_FOR_POSE, MOOD_POSE_INFO, MoodPoses, POSE_FOR_EMOTION, type MoodPose } from './avatar/moodPoses';
 import { Mood } from './avatar/mood';
 import { createLookAt } from './avatar/lookAt';
 import { createHitTester } from './avatar/hit';
@@ -430,6 +430,36 @@ const MORE_FEELINGS: Array<[EmotionTag, string, string]> = [
 ];
 const feelingItems = (list: Array<[EmotionTag, string, string]>): RadialItem[] =>
   list.map(([tag, label, text]) => ({ label, text, stay: true, action: () => emote(tag) }));
+/** Radial "Strike a pose": the standing poses first, the rest under "More". */
+const POSE_RING: Array<[MoodPose, string]> = [
+  ['peace', '✌'],
+  ['cheer', 'Yay'],
+  ['hipsBoth', 'Hips'],
+  ['pout', 'Hmph'],
+  ['thinker', 'Hmm'],
+  ['behindHead', 'Chill'],
+  ['shy', 'Shy'],
+];
+const MORE_POSES: Array<[MoodPose, string]> = [
+  ['rubEyes', 'Zzz'],
+  ['hug', 'Hug'],
+  ['cheeks', 'Oh!'],
+  ['scratch', '??'],
+  ['lean', 'Meh'],
+];
+function poseItems(list: Array<[MoodPose, string]>): RadialItem[] {
+  return [
+    ...list.map(([kind, text]): RadialItem => ({
+      label: MOOD_POSE_INFO[kind].label,
+      text,
+      stay: true,
+      action: () => {
+        if (strikePose(kind, 4)) avatar?.emotions.show(EMOTION_FOR_POSE[kind], nowS(), 0.8, 4.5);
+      },
+    })),
+    ...(list === POSE_RING ? [{ label: 'More poses', text: '•••', children: () => poseItems(MORE_POSES) }] : []),
+  ];
+}
 
 // ---- voice ------------------------------------------------------------------------------
 const player = new VoicePlayer();
@@ -1626,7 +1656,10 @@ const radial = createRadial(document.body, (): RadialItem[] => {
                     { label: 'Hands on the seat', text: 'Seat', action: () => a.sit.setStyle('handsOnSeat', nowS()) },
                     ...(lounging ? [] : [{ label: 'Lean back', text: 'Lean', action: () => a.sit.setStyle('leanBack', nowS()) }]),
                   ]
-                : STANCES.map((st) => ({ label: STANCE_LABEL[st], text: STANCE_TEXT[st], action: () => a?.idle.setStance(st, nowS()) })),
+                : [
+                    ...STANCES.map((st) => ({ label: STANCE_LABEL[st], text: STANCE_TEXT[st], action: () => a?.idle.setStance(st, nowS()) })),
+                    ...(settings.moodPoses ? [{ label: 'Strike a pose', text: '✌', children: () => poseItems(POSE_RING) }] : []),
+                  ],
           },
         ];
   return [

@@ -149,6 +149,15 @@ franchises; models must be original or properly licensed.
   380 px; coding: to +140 px x scale, room for the keyboard), keeping its right edge (where she is)
   still, and a small dock (chat + mic buttons) floats beside her chest (`holo.anchorDock`).
 - Demo: `?demo=idle&coding&agent=thinking|working|waiting` (W=860).
+- Status: Claude Code sends `system/init` only once the first message arrives (streaming
+  input), so `start()` reports `idle` when `q.initializationResult()` resolves (and an error if
+  it rejects); init during a turn reports `thinking`. `codingLife` treats `starting` as quiet
+  (looking at the display), never typing. The sidecar remembers the last status and open
+  permission cards; a window that opens later sends `status-query` to get them (the chat
+  window does; holo dedupes cards by `data-perm`). Switching chat -> coding closes the chat
+  window; `perch-lost` is ignored in coding mode.
+- Ground shadow (`groundShadow` in main.ts, under `popper`): soft ellipse at the feet; wider
+  under the chair/couch; fades while held/jumping; hidden when perched or hiding.
 - Continue (`packages/agent/src/sessions.ts`): sessions live in Claude Code's store; Eyecandy's
   are tagged `eyecandy` (`tagSession` after the first turn, and on resume). `sessions` lists
   Eyecandy's (12) then other recent Claude Code sessions (6); `history` turns a transcript into
@@ -172,6 +181,53 @@ franchises; models must be original or properly licensed.
   and then), context, then replies / voice / planner / desktop.
 - TODO: bundle the sidecar for release builds (dev and local release builds start it from the
   repo: `agent.rs agent_dir()` is the compile-time repo path).
+
+## Mood poses (`avatar/moodPoses.ts`)
+
+12 held whole-body poses on ArmIK + layered body/face offsets: peace, cheer, shy (bashful),
+behindHead, hipsBoth, pout (arms crossed), thinker, rubEyes, hug, cheeks (a gasp, hands at
+the mouth), scratch, lean (slouch). `POSE_FOR_EMOTION` maps the 15 emotion tags to them:
+`emote()` in main.ts strikes the matching pose when intensity >= 0.6 (reply tags, Feelings
+ring). `maybeFromMood` picks one from mood.ts when she is left alone (annoyed -> pout, sleepy
+-> rubEyes, bored -> lean, low -> hug, sunny -> peace/behindHead), at most every ~60-120 s.
+`strikePose()` refuses in coding mode, held, hiding, walking, during antics; shy/lean/hipsBoth/
+cheer are standing only (`MoodPoses.fits`). The agent: `avatar.action strike_*`. Settings
+Character page buttons emit `avatar-pose` (mirrored on the desktop); radial Pose › "Strike a
+pose" (`POSE_RING` + `MORE_POSES`). `settings.moodPoses`.
+Hands go through IK goals (frames head/chest/hips); finger shapes via `HANDS` (curl per
+finger, 1 = resting). Demo: `?demo=idle&pose=<kind>&freeze=2`; shoot one at a time (parallel
+headless Chromiums come out blank).
+
+## Stage and gallery (other windows)
+
+- `src/stage/stage.ts`: `Stage` = a live three.js preview on any canvas (idle, face, IK,
+  emotions, mood poses; ~40 fps, paused off screen); `portrait(model, pose)` renders a still
+  (head to mid-thigh) on one shared offscreen renderer, queued one model at a time, cached in
+  localStorage (`eyecandy-portrait:v1:...`; bump `PORTRAIT_VERSION` when framing changes;
+  `clearPortraits()`).
+- Settings › Character (`settings/gallery.ts`) opens with: the active character on a stage +
+  "Strike a pose" chips (+ "Also on the desktop"), "Your characters" cards (portrait, name,
+  tagline, model; click = switch; "+ New character"), "Models (VRM)" (every bundled/imported
+  model: portrait, size, users, title/author/licence; stand-in note when a file is missing).
+  The old form sections follow. Home shows her portrait instead of a colour square.
+
+## Routines (scheduled jobs, like cron)
+
+- Data: `planner.json` `jobs[]` (`shared/planner.ts` `Job`, `JobSchedule` daily{time,days}
+  | every{minutes>=5} | once{at}); `nextRun`, `describeSchedule`, `parseSchedule` ("daily
+  09:00", "weekdays 18:30", "mon,wed,fri 07:15", "every 30m|2h", "once <ISO>", or cron
+  "M H * * DOW", "*/20 * * * *", "0 */3 * * *").
+- The avatar window checks every 5 s (`runRoutine`): sets lastRun/nextRun (once -> disabled; a
+  run missed while asleep runs once), sends `{type:'job', id, name, prompt, config}`; the shell
+  adds secrets to `job` like `config`. The sidecar (`runJob`) runs a separate one-shot
+  `query()` (maxTurns 40, max 3 at once) with `jobCanUseTool`: anything that would ask is
+  refused (no one to approve), desktop input and `avatar.mode` never. Reports `job-started` /
+  `job-result` (+ emote from its tag); `routineDone` shows bubble + notification + chime,
+  speaks it if `job.speak` and voice on, notes it on the panel, saves lastOk/lastResult.
+- Planner window tab "Routines" (`open_planner("routines")`): templates, form (at a time + day
+  chips / every N / once), list (pause, Run now = `routine-run` event, delete, last result).
+- Agent tools (planner MCP): `list_jobs`, `add_job {name, prompt, schedule, speak}`,
+  `remove_job`, `run_job`.
 
 ## Profiles, brains and setup
 
@@ -266,6 +322,11 @@ pronunciation, `lang: 'en-us'`). Kokoro fp32 is faster than its int8 build on th
 - Each character has `voice: {id, speed}` (Kokoro speaker id; English voices listed in
   `shared/voices.ts`): Nyx = Emma (UK, 21), Momo = Bella (US, 2).
 - Demo: `&voice=listening|hearing|speaking|wake` shows the state; `&chat&collapsed` the dock.
+- Mic switch (`settings.micMuted`, `VoiceConfig.muted`): header + dock buttons in the panel
+  (`.holo-micswitch`, shown only with voice on). Muted = mic closed (no wake word, no
+  conversation listening); an explicit Talk still opens it for one request (no follow-up).
+- `eyecandy --talk` / `--hush` (single-instance relay -> `avatar-talk` / `avatar-hush`): push-
+  to-talk from any hotkey or a headset button bound in Hyprland.
 - TODO: Windows mic capture (pw-record is Linux only).
 
 ## Planner (to-dos, reminders, alarms, timers)
