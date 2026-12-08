@@ -24,6 +24,8 @@ fn main() {
     platform::prepare_env(&saved.gpu);
 
     tauri::Builder::default()
+        // One Eyecandy at a time: starting it again (e.g. from the app launcher) opens Settings.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| windows::open_settings_window(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(SettingsState(Mutex::new(saved.clone())))
         .manage(perch::PerchState::default())

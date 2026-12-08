@@ -212,6 +212,28 @@ opens a page.
   `headers:<profile>` -> `ANTHROPIC_CUSTOM_HEADERS`.
 - Wake words: `settings.wakeNames` are added to her name in `voice-config`.
 
+## Settings app, connectors, access, memory
+
+- Settings window = an app (`src/settings/`, 900x700): sidebar pages Home, Profiles & brain,
+  Character, Voice, Connectors, Memory, Access, Behaviour, Display, About. `layoutApp` sorts the
+  existing sections into pages by heading (`SECTION_PAGE`); new pages are in `pages.ts`
+  (`homePage`, `connectorsPage`, `memoryPage`, `accessPage`, `aboutPage`, sharing helpers via
+  `Ctx`). `#<page>` in the URL opens a page (screenshots: `settings.html#connectors`).
+- Connectors: `settings.mcpServers` (`McpServer`: stdio command+args, or http/sse url; enabled;
+  policy). Secret env vars / headers: `secrets.json` key `mcp:<id>` = {"env","headers"}
+  (`set_secret`, `secret_names` shows only names); `agent_send` merges them into the config.
+  The sidecar mounts them as `c_<id>` servers beside her built-ins; `settings.tools` switches
+  built-ins (web off = `disallowedTools`). Presets: Files, Playwright browser, GitHub.
+- Access (`settings.access`: commands, edits, web, screen, desktop = ask | allow | never; plus
+  each connector's policy): `policyFor` in the sidecar; a rule wins over the built-in
+  auto-allow list; `desktopControl` off still blocks desktop input.
+- Gateway: provider "custom" = any Anthropic-compatible endpoint; headers in secrets
+  `headers:<profile>` -> `ANTHROPIC_CUSTOM_HEADERS`.
+- Memory page: `memory.rs` (`get_memory` / `save_memory`) edits the same memory.json the
+  sidecar's `MemoryStore` reads fresh each time.
+- Extra wake names: `settings.wakeNames` (added to `VoiceConfig.names`).
+- Settings with no saved profile (fresh install) use a default profile from the live fields.
+
 ## Voice
 
 Offline, CPU only, in the agent sidecar (`packages/agent/src/voice/`), via `sherpa-onnx-node`
@@ -352,6 +374,12 @@ why the demo steps frames itself; drive it via the DevTools protocol, not `--scr
 - `pnpm dev:web`: renderer only, in a browser (cursor from mousemove, no window tricks).
 - `pnpm typecheck`; `cargo build` in `apps/shell` (set `CARGO_BUILD_JOBS=6` or lower if RAM is tight).
 - `pnpm build`: release bundles (AppImage, .deb, NSIS, MSI).
+- Local install (Arch, per user): `CARGO_BUILD_JOBS=6 pnpm --filter @eyecandy/shell tauri build
+  --no-bundle`, then `install -m 755 apps/shell/target/release/eyecandy ~/.local/bin/` (a
+  launcher entry is in `~/.local/share/applications/eyecandy.desktop`). The binary embeds the
+  UI but starts the agent from this repo. Single instance (`tauri-plugin-single-instance`):
+  starting it again opens Settings. Release builds ship no sample VRMs; with none, the loader
+  borrows the user's first imported model as a stand-in.
 - Never `pkill -f <pattern>` from a shell whose own command line contains the pattern: it kills
   itself. Use `pkill -x eyecandy` and `fuser -k 1420/tcp`.
 

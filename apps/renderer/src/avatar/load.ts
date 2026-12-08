@@ -1,6 +1,7 @@
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
-import { shell } from '../bridge';
+import { invoke } from '@tauri-apps/api/core';
+import { inTauri, shell } from '../bridge';
 import type { ModelRef } from '../shared/characters';
 
 /** Bundled candidates, relative to assets/. First one that loads wins. */
@@ -55,6 +56,19 @@ export async function loadAvatar(model: ModelRef, placeholder: string | null = n
       return { vrm: prepare(await loader().loadAsync(path), path), source: `bundled: ${path}`, exact };
     } catch (err) {
       errors.push(`${path}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  // Installed (release) builds ship no sample models: borrow one of the user's own as a stand-in.
+  if (inTauri) {
+    const own = await invoke<{ file: string }[]>('list_models').catch(() => []);
+    for (const { file } of own) {
+      if (file === userModel) continue;
+      try {
+        const bytes = await shell.readModel(file);
+        return { vrm: prepare(await loader().parseAsync(bytes, ''), file), source: file, exact: false };
+      } catch (err) {
+        errors.push(`${file}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
   throw new Error(`No VRM model could be loaded.\n${errors.join('\n')}`);
