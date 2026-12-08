@@ -146,6 +146,29 @@ function popFurniture(to: number) {
     : { from: furnitureScale(now), to, start: now, dur: to > 0 ? 0.45 : 0.22 };
 }
 
+/**
+ * A soft contact shadow under her feet (or her hover chair), so she stands on the desktop
+ * instead of floating over it. Lives in `popper` (pops with her; stays put while she swings).
+ */
+const groundShadow = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(0,0,0,0.42)');
+  grd.addColorStop(0.5, 'rgba(0,0,0,0.18)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  const mat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+  m.rotation.x = -Math.PI / 2;
+  m.renderOrder = -1;
+  return m;
+})();
+popper.add(groundShadow);
+let shadowFloor = 0;
+
 /** Coding mode props: hover chair and holo keyboard (under popper, like the couch). */
 const codingProps = new THREE.Group();
 popper.add(codingProps);
@@ -226,6 +249,7 @@ async function mount(model: ModelRef, greet = true) {
   // includes hair and hats that sit above the head bone.
   const bounds = new THREE.Box3().setFromObject(vrm.scene);
   framing = { centerY: (bounds.min.y + bounds.max.y) / 2, height: bounds.max.y - bounds.min.y };
+  shadowFloor = bounds.min.y + 0.003;
   resize();
 
   const face = new Face(vrm);
@@ -2186,6 +2210,20 @@ function frame(now: number, dt: number) {
   jumpPose(a, now);
   const worldPerPx = (framing.height * MARGIN) / (canvas.clientHeight * window.devicePixelRatio);
   a.grab.update(now, dt, a.pose, worldPerPx, settings.swing);
+  // Ground shadow: under her feet when she stands (fainter while held or mid-jump), under the
+  // chair or couch when she sits on them; none when perched on a window or hiding.
+  {
+    const perched = a.sit.sitting && !codingOn && !lounging;
+    const k = framing.height / 1.6;
+    const want = peek || perched ? 0 : a.grab.held || jump ? 0.35 : 1;
+    const mat = groundShadow.material as THREE.MeshBasicMaterial;
+    mat.opacity += (want - mat.opacity) * Math.min(1, dt * 8);
+    groundShadow.visible = mat.opacity > 0.02;
+    const wide = codingOn ? 0.75 : lounging ? 1.05 : 0.5;
+    groundShadow.scale.set(wide * k, (codingOn ? 0.5 : 0.36) * k, 1);
+    // The hover chair bobs above the floor; the shadow stays on it.
+    groundShadow.position.set(codingOn ? 0.05 * k : 0, shadowFloor - popper.position.y, codingOn ? 0.05 * k : 0);
+  }
   a.pose.apply(a.vrm);
   const busy = a.reactions.armsBusy(now);
   const held = a.grab.held ? 1 : 0;
