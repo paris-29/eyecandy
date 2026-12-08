@@ -1,4 +1,4 @@
-# Overnight build, 9 Dec 2026 (03:45–05:30)
+# Overnight build, 9 Dec 2026 (from 03:45)
 
 Branch: **`overnight`** (from `eyecandy-mvp` at `b247595`). Nothing merged, nothing installed,
 nothing pushed. `eyecandy-mvp` is exactly as you left it.
@@ -88,5 +88,5 @@ a Claude-Code-like chat look are still open: tell me which clipping you saw.
 ## Release build
 
 `CARGO_BUILD_JOBS=6 pnpm --filter @eyecandy/shell tauri build --no-bundle` finished cleanly at
-about 05:20 (`apps/shell/target/release/eyecandy`, not installed). The radial "Strike a pose"
+04:11 (`apps/shell/target/release/eyecandy`, not installed). The radial "Strike a pose"
 ring was added after that build (TypeScript only, typechecks), so rebuild before installing.
