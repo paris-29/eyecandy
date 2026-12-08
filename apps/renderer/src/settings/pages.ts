@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { onAgent } from '../agent/client';
 import { inTauri, shell } from '../bridge';
+import { portrait } from '../stage/stage';
 import type { Character } from '../shared/characters';
 import { openSetup, secretNames, setSecret, type McpServer, type Policy, type Settings } from '../shared/settings';
 
@@ -33,7 +34,10 @@ export function homePage(c: Ctx): HTMLElement[] {
   const name = h('div', { className: 'home-name' });
   const sub = h('div', { className: 'home-sub' });
   const state = h('span', { className: 'pill' });
-  const dot = h('span', { className: 'swatch' });
+  // Her portrait (rendered once and cached), on her colour.
+  const face = h('img', { className: 'home-portrait', alt: '' });
+  const dot = h('span', { className: 'swatch home-pic' }, face);
+  let portraitFor = '';
   onAgent((m) => {
     if (m.type !== 'status') return;
     const label: Record<string, string> = { starting: 'Starting…', idle: 'Ready', thinking: 'Thinking…', working: 'Working…', waiting: 'Needs you', error: 'Error', stopped: 'Offline' };
@@ -48,6 +52,17 @@ export function homePage(c: Ctx): HTMLElement[] {
     name.textContent = ch.name;
     sub.textContent = `${ch.tagline} — profile “${p?.name ?? 'Default'}”, ${brain}${s.agentModel && s.provider !== 'custom' ? ` (${s.agentModel})` : ''}`;
     dot.style.background = ch.couchColor;
+    const key = JSON.stringify(ch.model) + ch.id;
+    if (key !== portraitFor) {
+      portraitFor = key;
+      face.hidden = true;
+      portrait(ch.model, ch.behaviour.energy > 0.55 ? 'peace' : ch.behaviour.energy > 0.35 ? 'behindHead' : 'shy', { placeholder: ch.placeholder ?? null })
+        .then((p) => {
+          face.src = p.image;
+          face.hidden = false;
+        })
+        .catch(() => {});
+    }
     if (!state.textContent) state.textContent = 'Offline';
   });
   const mode = (label: string, hint: string, get: () => boolean, patch: (on: boolean) => Partial<Settings>) =>

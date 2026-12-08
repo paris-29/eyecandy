@@ -691,6 +691,7 @@ async function main() {
       toggle('Jumps onto windows', 'Now and then they hop onto the top of a window nearby and sit there (following it). They hop down when it closes or goes fullscreen.', () => settings.hops, (v) => void save({ hops: v })),
       toggle('Wanders off', 'Now and then, when you are busy elsewhere, they walk off the side of the screen for a few minutes and come back.', () => settings.wanders, (v) => void save({ wanders: v })),
       toggle('Takes care of you', 'Reminds you to take a break, drink water and go to sleep when it is late.', () => settings.care, (v) => void save({ care: v })),
+      toggle('Mood poses', 'Strikes a pose that fits how she feels: a peace sign when happy, arms crossed when pouting, rubbing her eyes when sleepy.', () => settings.moodPoses, (v) => void save({ moodPoses: v })),
       toggle('Talks first', 'Now and then they start a conversation themselves (a question, a thought). Uses the assistant, so only when it is set up.', () => settings.talksFirst, (v) => void save({ talksFirst: v })),
       toggle('Lock position', 'Stops them from being picked up or moved.', () => settings.lockPosition, (v) => void save({ lockPosition: v })),
       toggle('Sit on windows', 'Drop them on the top edge of a window (or the bottom of the screen) and they sit there, riding along when the window moves. Hyprland only for now.', () => settings.perchOnWindows, (v) => void save({ perchOnWindows: v })),
