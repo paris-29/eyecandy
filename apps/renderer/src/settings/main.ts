@@ -32,6 +32,7 @@ import type { ModelInfo } from '../shared/modelInfo';
 import { onAgent, sendToAgent } from '../agent/client';
 import { VOICES, voiceLabel } from '../shared/voices';
 import { aboutPage, accessPage, connectorsPage, homePage, memoryPage, type Ctx } from './pages';
+import { gallerySections } from './gallery';
 
 suppressNativeContextMenu();
 
@@ -521,7 +522,20 @@ function layoutApp(parts: HTMLElement[]) {
   // Extra rows on existing pages.
   byPage.get('brain')!.splice(2, 0, gatewaySection());
   byPage.get('voice')!.push(wakeSection());
-  byPage.get('character')!.unshift(header);
+  // Character page, visual first: her on a stage with poses, character cards, models.
+  byPage.get('character')!.unshift(
+    ...gallerySections({
+      h: h as never,
+      characters: () => characters,
+      current: () => current,
+      settings: () => settings,
+      save,
+      newCharacter: () => void openSetup('character'),
+      refreshers,
+      setStatus,
+    }),
+  );
+  void header;
   const ctx: Ctx = {
     h: h as Ctx['h'],
     row,

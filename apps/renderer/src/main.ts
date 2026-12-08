@@ -1701,6 +1701,10 @@ shell.listen('perch-lost', () => {
   a.face.show('surprised', 1, 0.8, nowS());
   void fallToBottom();
 });
+// Settings › Character "Strike a pose" (with "Also on the desktop").
+shell.listen<{ kind: MoodPose }>('avatar-pose', (p) => {
+  if (strikePose(p.kind, 3.5)) avatar?.emotions.show(EMOTION_FOR_POSE[p.kind], nowS(), 0.8, 4);
+});
 shell.listen('avatar-hide', () => void popTo(0, 0.22));
 shell.listen('avatar-show', () => void popTo(1, 0.45));
 shell.listen('model-info-request', () => {
