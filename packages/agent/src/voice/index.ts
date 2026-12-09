@@ -130,6 +130,11 @@ export class Voice {
       await this.loading;
       if (this.state === 'error' || !this.cfg?.enabled) return;
     }
+    // Switched off while waiting for you to speak: stop listening now.
+    if (cfg.muted && this.state === 'listening') {
+      this.convo = false;
+      return this.rest();
+    }
     if (this.state === 'off' || this.state === 'loading' || this.state === 'idle' || this.state === 'wake' || this.state === 'error') this.rest();
     else this.syncMic();
   }

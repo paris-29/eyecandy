@@ -39,3 +39,22 @@ body.chat-window .holo-prompt { display: inline; color: #3fb950; font-size: 14px
 body.chat-window .holo-input textarea { font-family: inherit; font-size: 13.5px; caret-color: #3fb950; }
 body.chat-window .holo-input textarea::placeholder { color: var(--term-dim); }
 body.chat-window .holo-picker { background: #161b22; border-color: #30363d; border-radius: 4px; }
+
+/* Maximised: room for longer messages. */
+body.chat-window .holo.big .holo-log { padding: 16px 22px; }
+body.chat-window .holo.big .holo-line pre { max-height: 60vh; }
+/* The chat window follows the theme too (it has its own terminal palette). */
+html[data-theme='terminal'] body.chat-window, html[data-theme='terminal'] body.chat-window .holo { --term-bg: #1f1e1d; --term-bar: #262524; --term-fg: #e8e6e3; --term-dim: #9a948e; background: #1f1e1d; }
+html[data-theme='terminal'] body.chat-window .holo-line.user::before { content: '> '; color: #d97757; }
+html[data-theme='terminal'] body.chat-window .holo-prompt { color: #d97757; }
+html[data-theme='sakura'] body.chat-window, html[data-theme='sakura'] body.chat-window .holo { --term-bg: #231420; --term-bar: #2f1a2b; --term-fg: #fbeaf3; --term-dim: #c99bb6; background: #231420; }
+html[data-theme='sakura'] body.chat-window .holo-line.user::before, html[data-theme='sakura'] body.chat-window .holo-prompt { color: #ff8fc7; }
+html[data-theme='midnight'] body.chat-window, html[data-theme='midnight'] body.chat-window .holo { --term-bg: #0c0b1d; --term-bar: #141233; --term-fg: #e9e6ff; --term-dim: #9d97d0; background: #0c0b1d; }
+html[data-theme='midnight'] body.chat-window .holo-line.user::before, html[data-theme='midnight'] body.chat-window .holo-prompt { color: #a78bfa; }
+html[data-theme='paper'] body.chat-window, html[data-theme='paper'] body.chat-window .holo { --term-bg: #f7f4ef; --term-bar: #efeae3; --term-fg: #2b2530; --term-dim: #7a7180; background: #f7f4ef; }
+html[data-theme='paper'] body.chat-window .holo-line.user { color: #1d1822; }
+html[data-theme='paper'] body.chat-window .holo-line.user::before, html[data-theme='paper'] body.chat-window .holo-prompt { color: #7a5cff; }
+html[data-theme='paper'] body.chat-window .holo-btn { background: #fff; border-color: #d4cbc0; color: #2b2530; }
+html[data-theme='paper'] body.chat-window .holo-line pre { background: #fffdf9; border-color: #e4ddd3; }
+html[data-theme='paper'] body.chat-window .holo-line code { background: #ebe5dc; }
+html[data-theme='paper'] body.chat-window .holo-input { background: #efeae3; border-color: #ddd5cb; }

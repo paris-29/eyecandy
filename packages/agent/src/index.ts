@@ -14,6 +14,7 @@ import { MemoryStore, memoryServer } from './memory.ts';
 const memory = new MemoryStore();
 import { Voice } from './voice/index.ts';
 import { markEyecandy, recentSessions, sessionHistory } from './sessions.ts';
+import { findFiles } from './files.ts';
 
 const EMOTIONS = ['neutral', 'happy', 'excited', 'relaxed', 'shy', 'surprised', 'sad', 'angry', 'pout', 'sleepy', 'thinking', 'confused', 'smug', 'wink', 'bored'];
 const TAG = new RegExp(`\\s*\\[(${EMOTIONS.join('|')})\\]\\s*$`, 'i');
@@ -731,6 +732,12 @@ rl.on('line', (line) => {
       return;
     case 'job':
       void runJob(msg);
+      return;
+    case 'files':
+      findFiles(msg.cwd || config?.cwd || homedir(), msg.query).then(
+        (items) => send({ type: 'files', query: msg.query, items }),
+        () => send({ type: 'files', query: msg.query, items: [] }),
+      );
       return;
     case 'status-query':
       send(lastStatus);

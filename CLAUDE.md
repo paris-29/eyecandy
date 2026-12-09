@@ -229,6 +229,25 @@ headless Chromiums come out blank).
 - Agent tools (planner MCP): `list_jobs`, `add_job {name, prompt, schedule, speak}`,
   `remove_job`, `run_job`.
 
+## Chat interface: commands, mentions, themes, windows
+
+- `ui/commandBar.ts`: "/" (first word) and "@" (after a space) suggestions above the input
+  (arrows, Tab/Enter, Esc). `SLASH_COMMANDS`: help, new/clear, resume, stop, status/cost,
+  compact (passed to Claude Code), model, cd, theme, talk, mute/unmute, routines, max, popout.
+  Unknown "/x" goes to Claude Code as typed (its own commands and skills). Holo handles the
+  panel-only ones; `hooks.command(name, arg)` the rest (`shared/chatCommands.ts` for model /
+  cd / theme / routines). "@" asks the sidecar `{type:'files', query, cwd}` ->
+  `packages/agent/src/files.ts` (git ls-files or a bounded walk, ranked, cached 15 s).
+- Session line under the header: model · turns · cost · session id (from `session`/`result`).
+- Chat window: maximise/restore (`chat_maximize` -> `hyprland::maximize`, work area minus a
+  margin; restores the saved rect). Coding mode "pop out" (`.holo-pop`, `/popout`) opens the
+  chat window beside her desk and collapses the panel; closing it (`chat-hook closed`) or
+  showing the panel brings it back; leaving coding mode closes it.
+- Themes (`settings.theme`, `shared/theme.ts`, `data-theme` on <html>): holo (default),
+  terminal (Claude Code look), sakura, paper (light), midnight. Panel + chat window colours in
+  `ui/avatar.css` / `chat/chat.css`, Settings + Planner in `settings/settings.css`. Picker in
+  Settings › Display; `/theme`. Dev: `?theme=<id>` wins; `&type=/` fills the panel input.
+
 ## Profiles, brains and setup
 
 - A profile (`Profile` in settings.rs / shared/settings.ts) = name + character + brain
@@ -322,9 +341,10 @@ pronunciation, `lang: 'en-us'`). Kokoro fp32 is faster than its int8 build on th
 - Each character has `voice: {id, speed}` (Kokoro speaker id; English voices listed in
   `shared/voices.ts`): Nyx = Emma (UK, 21), Momo = Bella (US, 2).
 - Demo: `&voice=listening|hearing|speaking|wake` shows the state; `&chat&collapsed` the dock.
-- Mic switch (`settings.micMuted`, `VoiceConfig.muted`): header + dock buttons in the panel
-  (`.holo-micswitch`, shown only with voice on). Muted = mic closed (no wake word, no
-  conversation listening); an explicit Talk still opens it for one request (no follow-up).
+- One mic button (input row `.holo-mic` + dock `.dock-mic`): red while the mic is open
+  (`voice-state.mic`); tap while open = switch off (`settings.micMuted`, `VoiceConfig.muted`:
+  no wake word, no conversation listening; muting stops a pending listen); tap while closed =
+  unmute + Talk. An explicit Talk works even when muted (one request, no follow-up).
 - `eyecandy --talk` / `--hush` (single-instance relay -> `avatar-talk` / `avatar-hush`): push-
   to-talk from any hotkey or a headset button bound in Hyprland.
 - TODO: Windows mic capture (pw-record is Linux only).

@@ -31,7 +31,9 @@ export type ToUi =
   | { type: 'history'; sessionId: string; items: HistoryItem[] }
   /** A routine (scheduled job) started / finished; `text` is her short report. */
   | { type: 'job-started'; id: string }
-  | { type: 'job-result'; id: string; ok: boolean; text: string; durationMs?: number; costUsd?: number };
+  | { type: 'job-result'; id: string; ok: boolean; text: string; durationMs?: number; costUsd?: number }
+  /** Files in the project folder matching an @-mention (paths relative to `cwd`). */
+  | { type: 'files'; query: string; items: string[] };
 
 export type PlannerOp = 'list' | 'add_todo' | 'complete_todo' | 'add_reminder' | 'list_jobs' | 'add_job' | 'remove_job' | 'run_job';
 /** The assistant moving her own body: see packages/agent/src/avatar.ts. */
@@ -184,4 +186,6 @@ export type ToAgent =
    * Run a routine now, in a session of its own (not the conversation). Nobody is there to
    * approve tools: anything that would ask is refused. The shell adds secrets to `config`.
    */
-  | { type: 'job'; id: string; name: string; prompt: string; config: AgentConfig };
+  | { type: 'job'; id: string; name: string; prompt: string; config: AgentConfig }
+  /** @-mentions: files in `cwd` whose path matches `query` (answered with `files`). */
+  | { type: 'files'; query: string; cwd: string };

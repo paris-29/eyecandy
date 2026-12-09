@@ -263,8 +263,33 @@ pub fn raise_chat(app: AppHandle) {
     }
 }
 
+/// The chat window's rect before it was maximised (None = not maximised).
+static CHAT_RESTORE: std::sync::Mutex<Option<[f64; 4]>> = std::sync::Mutex::new(None);
+
+/// Maximise (true) or restore (false) the chat window. Returns whether it is maximised now.
+#[tauri::command]
+pub fn chat_maximize(app: AppHandle, on: bool) -> bool {
+    let mut saved = CHAT_RESTORE.lock().unwrap();
+    #[cfg(target_os = "linux")]
+    if hyprland() {
+        if on && saved.is_none() {
+            *saved = platform::hyprland::maximize(CHAT_TITLE, None);
+        } else if !on {
+            if let Some(r) = saved.take() {
+                platform::hyprland::maximize(CHAT_TITLE, Some(r));
+            }
+        }
+        return saved.is_some();
+    }
+    let Some(w) = app.get_webview_window(CHAT) else { return false };
+    let _ = if on { w.maximize() } else { w.unmaximize() };
+    *saved = if on { Some([0.0; 4]) } else { None };
+    on
+}
+
 #[tauri::command]
 pub fn close_chat(app: AppHandle) {
+    *CHAT_RESTORE.lock().unwrap() = None;
     if let Some(w) = app.get_webview_window(CHAT) {
         let _ = w.destroy();
     }

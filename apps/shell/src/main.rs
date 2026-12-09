@@ -71,6 +71,7 @@ fn main() {
             windows::open_chat,
             windows::close_chat,
             windows::raise_chat,
+            windows::chat_maximize,
             secrets::set_api_key,
             secrets::has_api_key,
             secrets::set_secret,

@@ -1,6 +1,8 @@
 import '../settings/settings.css';
 import './planner.css';
 import { emit, listen } from '@tauri-apps/api/event';
+import { getSettings, onSettingsChanged } from '../shared/settings';
+import { applyTheme } from '../shared/theme';
 import { inTauri, suppressNativeContextMenu } from '../bridge';
 import {
   addJob,
@@ -306,6 +308,8 @@ function routineItem(j: Job): HTMLElement {
 
 async function main() {
   planner = await getPlanner();
+  applyTheme((await getSettings()).theme);
+  onSettingsChanged((s) => applyTheme(s.theme));
   app.append(
     h('header', {}, h('img', { src: '/icon.png', alt: '' }), h('div', {}, h('h1', { textContent: 'Planner' }), h('p', { textContent: 'To-dos, reminders, timers and routines. She tells you when something is due.' }))),
     tabs,

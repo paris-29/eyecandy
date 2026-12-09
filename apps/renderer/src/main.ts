@@ -8,6 +8,8 @@ import { Sit } from './avatar/sit';
 import { Reach } from './avatar/reach';
 import { Emotions, EMOTIONS, type EmotionTag } from './avatar/emotions';
 import { EMOTION_FOR_POSE, MOOD_POSE_INFO, MoodPoses, POSE_FOR_EMOTION, type MoodPose } from './avatar/moodPoses';
+import { applyTheme } from './shared/theme';
+import { settingsCommand } from './shared/chatCommands';
 import { Mood } from './avatar/mood';
 import { createLookAt } from './avatar/lookAt';
 import { createHitTester } from './avatar/hit';
@@ -567,7 +569,7 @@ function showVoiceState(state: VoiceState, mic: boolean, detail?: string, progre
   if (state === 'transcribing' || state === 'replying') bubble.think();
   if ((state === 'wake' || state === 'idle') && (prev === 'listening' || prev === 'hearing' || prev === 'transcribing')) bubble.clear();
   if (state === 'hearing') avatar?.reactions.nod(nowS());
-  holo.setVoice(true, state === 'listening' || state === 'hearing');
+  holo.setVoice(true, state === 'listening' || state === 'hearing', mic);
 }
 
 // ---- music: headphones on while you play something -----------------------------------------
@@ -623,10 +625,49 @@ const holo = createHolo(document.body, {
   },
   talk: () => talk(),
   mute: (m) => void updateSettings({ micMuted: m }),
-  collapsed: (c) => void updateSettings({ chatCollapsed: c }),
+  collapsed: (c) => {
+    if (!c && poppedOut) return popBackIn(true);
+    void updateSettings({ chatCollapsed: c });
+  },
   sessions: () => void sendToAgent({ type: 'sessions' }).catch((e) => holo.note(String(e))),
   resume: (it) => void continueSession(it),
+  files: (query) => void sendToAgent({ type: 'files', query, cwd: settings.agentCwd }).catch(() => {}),
+  command: (name, arg) => {
+    const r = settingsCommand(name, arg, settings);
+    if (r !== null) return r;
+    if (name === 'talk') {
+      talk();
+      return;
+    }
+    if (name === 'popout') {
+      if (!codingOn) return false;
+      void popOutChat();
+      return 'The chat opens in its own window; close it to bring it back here.';
+    }
+    return false;
+  },
 });
+
+// ---- coding mode: the chat popped out into its own window ---------------------------------
+let poppedOut = false;
+async function popOutChat() {
+  if (!codingOn || poppedOut) return;
+  const g = await shell.geometry();
+  if (!g) return;
+  poppedOut = true;
+  holo.setCollapsed(true);
+  // Beside her desk on the left, standing on the same floor as her window.
+  const left = Math.max(g.workX + 8, g.x - 470);
+  await shell.openChat(left, Math.min(g.workY + g.workH - 8, g.y + g.h));
+  await shell.raiseChat();
+}
+/** The popped-out chat closed (or coding mode ended): the panel comes back. */
+function popBackIn(closeWindow: boolean) {
+  if (!poppedOut) return;
+  poppedOut = false;
+  if (closeWindow) void shell.closeChat();
+  holo.setCollapsed(settings.chatCollapsed);
+}
 
 // ---- Continue: earlier sessions -------------------------------------------------------------
 /** Fills the panel: the current session's earlier messages, or a pick-up card. */
@@ -718,9 +759,13 @@ function setCoding(on: boolean) {
     a.sit.begin(nowS(), true);
     a.sit.setStyle('handsInLap', nowS());
     holo.show(character.name, settings.agentCwd || '~', character.couchColor);
+    holo.setWindowControls({ popout: true });
+    holo.setSession(settings.agentModel, settings.agentCwd);
     configureAgent();
     loadPanel();
   } else {
+    popBackIn(true);
+    holo.setWindowControls({});
     popCoding(0);
     a.sit.end();
     holo.hide();
@@ -750,6 +795,8 @@ function setChat(on: boolean) {
     if (settings.chatWindow) void openChatWindow();
     else {
       holo.show(character.name, settings.agentCwd || '~', character.couchColor, true);
+      holo.setWindowControls({});
+      holo.setSession(settings.agentModel, settings.agentCwd);
       if (!codingOn) loadPanel();
     }
   } else if (!codingOn) {
@@ -807,6 +854,10 @@ onAgent((m) => {
     holo.history(m.items);
     // Nothing earlier (or it could not be read): offer the other sessions instead.
     if (!m.items.length) sendToAgent({ type: 'sessions' }).catch(() => {});
+    return;
+  }
+  if (m.type === 'files') {
+    holo.showFiles(m.query, m.items);
     return;
   }
   if (m.type === 'job-result') {
@@ -1862,6 +1913,10 @@ onWindowMoved((x) => avatar?.grab.windowMoved(x, nowS()));
 // The chat window (chat mode in its own window) passes on what needs her.
 shell.listen<{ kind: string; item?: SessionItem }>('chat-hook', (h) => {
   touched();
+  if (h.kind === 'closed') {
+    popBackIn(false);
+    return;
+  }
   if (h.kind === 'sent') {
     lastUserMessage = wallS();
     avatar?.reactions.nod(nowS());
@@ -1947,7 +2002,9 @@ async function start() {
       if ((next.couch && !prev.couch) || (next.sideTable && !prev.sideTable)) startLounging();
     }
     if (next.character === prev.character) configureVoice();
-    if (next.chatCollapsed !== prev.chatCollapsed) holo.setCollapsed(next.chatCollapsed);
+    if (next.chatCollapsed !== prev.chatCollapsed && !poppedOut) holo.setCollapsed(next.chatCollapsed);
+    if (next.theme !== prev.theme) applyTheme(next.theme);
+    holo.setSession(next.agentModel, next.agentCwd);
     holo.setMuted(next.micMuted, next.voiceEnabled);
     if (next.voiceEnabled !== prev.voiceEnabled) {
       holo.setVoice(true, false);
@@ -1975,6 +2032,7 @@ async function start() {
     if (m) character = { ...character, model: { kind: 'bundled', path: m } };
   }
   await mount(character.model);
+  applyTheme(settings.theme);
   holo.setCollapsed(settings.chatCollapsed);
   holo.setVoice(true, false);
   holo.setMuted(settings.micMuted, settings.voiceEnabled);
@@ -2059,6 +2117,17 @@ async function start() {
     // `&emote=tag` shows an emotion at the start of the demo.
     const em = q.get('emote') as EmotionTag | null;
     if (em) avatar.emotions.show(em, 100);
+    // `&type=/mo` puts text in the panel input (shows the command / file suggestions).
+    const typed = q.get('type');
+    if (typed !== null) {
+      const ta = document.querySelector<HTMLTextAreaElement>('.holo-input textarea');
+      if (ta) {
+        ta.value = typed;
+        ta.focus();
+        ta.setSelectionRange(typed.length, typed.length);
+        ta.dispatchEvent(new Event('input'));
+      }
+    }
     // `&pose=peace|cheer|...` strikes a mood pose (with its face) at the start.
     const mp = q.get('pose') as MoodPose | null;
     if (mp) {

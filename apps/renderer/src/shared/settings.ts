@@ -68,6 +68,8 @@ export interface Settings {
   micMuted: boolean;
   /** She strikes poses that fit her mood (peace sign, arms crossed...). */
   moodPoses: boolean;
+  /** Look of the panel, chat window, Settings and Planner (shared/theme.ts). */
+  theme: string;
   /** Chat mode opens the chat in its own window, and she sits on top of it. */
   chatWindow: boolean;
   chatCollapsed: boolean;
@@ -121,6 +123,7 @@ export const DEFAULTS: Settings = {
   speakReplies: false,
   micMuted: false,
   moodPoses: true,
+  theme: 'holo',
   chatWindow: true,
   chatCollapsed: false,
   music: true,

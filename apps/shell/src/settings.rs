@@ -153,6 +153,8 @@ pub struct Settings {
     pub mic_muted: bool,
     /// She strikes poses that fit her mood (peace sign, arms crossed...).
     pub mood_poses: bool,
+    /// Look of the chat panel, chat window, Settings and Planner: holo, terminal, sakura, paper, midnight.
+    pub theme: String,
     /// Chat mode opens the chat in its own window, and she sits on top of it.
     pub chat_window: bool,
     /// The chat panel is hidden (coding/chat mode stays on; the window narrows).
@@ -228,6 +230,7 @@ impl Default for Settings {
             speak_replies: false,
             mic_muted: false,
             mood_poses: true,
+            theme: "holo".into(),
             chat_window: true,
             chat_collapsed: false,
             music: true,

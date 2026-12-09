@@ -376,3 +376,26 @@ pub fn geometry(title: &str) -> Option<[f64; 12]> {
     let (rl, rt, rr, rb) = (r(0), r(1), r(2), r(3));
     Some([x, y, w, h, mx, my, mw, mh, mx + rl, my + rt, mw - rl - rr, mh - rt - rb])
 }
+
+/// Maximises a window of ours inside its monitor's work area (a big floating window, so
+/// pinning and perching keep working), or puts it back at `restore` (x, y, w, h).
+/// Returns the rect it had before, for restoring later.
+pub fn maximize(title: &str, restore: Option<[f64; 4]>) -> Option<[f64; 4]> {
+    let addr = client(title)?["address"].as_str()?.to_owned();
+    let g = geometry(title)?;
+    let before = [g[0], g[1], g[2], g[3]];
+    let win = format!("address:{addr}");
+    let [x, y, w, h] = match restore {
+        Some(r) => r,
+        None => {
+            // The work area with a margin: 8 px on the sides, room for her head above.
+            let (wx, wy, ww, wh) = (g[8], g[9], g[10], g[11]);
+            [wx + 8.0, wy + 70.0, ww - 16.0, wh - 78.0]
+        }
+    };
+    batch(&[
+        format!("dispatch resizewindowpixel exact {} {},{win}", w.round(), h.round()),
+        format!("dispatch movewindowpixel exact {} {},{win}", x.round(), y.round()),
+    ]);
+    Some(before)
+}

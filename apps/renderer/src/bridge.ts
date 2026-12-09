@@ -55,7 +55,7 @@ export const shell = {
   openSettings: () => (inTauri ? invoke('open_settings') : Promise.resolve()),
   quit: () => (inTauri ? invoke('quit_app') : Promise.resolve()),
   hide: () => (inTauri ? invoke('hide_avatar') : Promise.resolve()),
-  openPlanner: (tab?: 'todo' | 'reminders' | 'timer') => (inTauri ? invoke('open_planner', { tab }) : Promise.resolve()),
+  openPlanner: (tab?: 'todo' | 'reminders' | 'timer' | 'routines') => (inTauri ? invoke('open_planner', { tab }) : Promise.resolve()),
   notify: (title: string, body: string) => (inTauri ? invoke('notify', { title, body }) : Promise.resolve()),
   readModel: (file: string) => invoke<ArrayBuffer>('read_model', { file }),
   /** Moves the window so the seat point (window CSS px) rests on a window top or the screen bottom. */

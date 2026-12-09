@@ -33,6 +33,7 @@ import { onAgent, sendToAgent } from '../agent/client';
 import { VOICES, voiceLabel } from '../shared/voices';
 import { aboutPage, accessPage, connectorsPage, homePage, memoryPage, type Ctx } from './pages';
 import { gallerySections } from './gallery';
+import { applyTheme, THEMES } from '../shared/theme';
 
 suppressNativeContextMenu();
 
@@ -522,6 +523,7 @@ function layoutApp(parts: HTMLElement[]) {
   // Extra rows on existing pages.
   byPage.get('brain')!.splice(2, 0, gatewaySection());
   byPage.get('voice')!.push(wakeSection());
+  byPage.get('display')!.unshift(themeSection());
   // Character page, visual first: her on a stage with poses, character cards, models.
   byPage.get('character')!.unshift(
     ...gallerySections({
@@ -608,6 +610,21 @@ function gatewaySection(): HTMLElement {
   return sec;
 }
 
+/** Theme cards: the look of her chat, Settings and the Planner. */
+function themeSection(): HTMLElement {
+  const grid = h('div', { className: 'theme-grid' });
+  const cards = THEMES.map((t) => {
+    const sw = h('div', { className: 'theme-swatch' }, h('i', { style: `width:46%;background:${t.swatch[1]}` }), h('i', { style: `width:22%;background:${t.swatch[1]};opacity:.5` }));
+    sw.style.background = t.swatch[0];
+    const b = h('button', { type: 'button', className: 'theme-card' }, sw, h('b', { textContent: t.label }), h('small', { textContent: t.hint }));
+    b.addEventListener('click', () => void save({ theme: t.id }));
+    grid.append(b);
+    return [t.id, b] as const;
+  });
+  refreshers.push(() => cards.forEach(([id, b]) => b.setAttribute('aria-pressed', String(settings.theme === id))));
+  return h('section', {}, h('h2', { textContent: 'Theme' }), h('p', { className: 'section-hint', textContent: 'How her chat, this window and the Planner look. Also: /theme <name> in the chat.' }), grid);
+}
+
 /** Extra wake names ("Hey <name>"), besides her own. */
 function wakeSection(): HTMLElement {
   const input = h('input', { type: 'text', placeholder: 'e.g. buddy, assistant', className: 'wide' });
@@ -632,6 +649,7 @@ function wakeSection(): HTMLElement {
 
 async function main() {
   settings = await getSettings();
+  applyTheme(settings.theme);
   startedGpu = settings.gpu;
   await loadImported();
   characters = await listCharacters();
@@ -809,6 +827,7 @@ toggle('Chat in its own window', 'In chat mode the chat opens as a window of its
   onSettingsChanged((next) => {
     const switched = next.character !== settings.character;
     settings = next;
+    applyTheme(next.theme);
     if (switched) void reloadCharacters();
     else refresh();
   });

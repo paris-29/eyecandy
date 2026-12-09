@@ -349,3 +349,90 @@ canvas#stage { display: block; width: 100vw; height: 100vh; }
 .holo-prompt { display: none; }
 .holo-log::-webkit-scrollbar { width: 8px; }
 .holo-log::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 4px; }
+
+/* ---- Command bar: "/" commands and "@" files (ui/commandBar.ts) ------------------------ */
+.holo-input { position: relative; }
+.cmd-suggest {
+  position: absolute; left: -1px; right: -1px; bottom: calc(100% + 6px); z-index: 5; max-height: 240px; overflow-y: auto;
+  display: flex; flex-direction: column; padding: 4px; border-radius: 10px;
+  background: #0d151d; border: 1px solid color-mix(in srgb, var(--holo) 45%, transparent); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  scrollbar-width: thin;
+}
+.cmd-item {
+  display: flex; align-items: baseline; gap: 10px; padding: 5px 8px; border: 0; border-radius: 6px; background: none;
+  color: inherit; text-align: left; cursor: pointer; font: 12.5px/1.35 ui-monospace, 'JetBrains Mono', monospace;
+}
+.cmd-item.on, .cmd-item:hover { background: color-mix(in srgb, var(--holo) 22%, transparent); }
+.cmd-label { color: #fff; white-space: nowrap; }
+.cmd-hint { color: #8fa9b6; font: 11.5px/1.35 system-ui, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The session line under the header. */
+.holo-session { padding: 3px 12px; font: 10.5px/1.4 ui-monospace, monospace; color: #7f99a6; border-bottom: 1px solid rgba(255, 255, 255, 0.05); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.holo.compact .holo-session { display: none; }
+.holo-line.help { text-align: left; font-size: 12px; line-height: 1.6; opacity: 1; }
+.holo-line.help .help-title { color: var(--holo); font-weight: 700; margin: 4px 0 2px; }
+.holo-max .i-restore { display: none; }
+.holo-max.on .i-max { display: none; }
+.holo-max.on .i-restore { display: inline; }
+.holo-btn svg { vertical-align: -2px; }
+
+/* ---- Themes (shared/theme.ts): data-theme on <html> ---------------------------------- */
+/* Terminal: like Claude Code. Warm dark, monospace, prompts instead of bubbles. */
+html[data-theme='terminal'] .holo { --holo: #d97757 !important; }
+html[data-theme='terminal'] .holo, html[data-theme='terminal'] .holo-line.assistant {
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+}
+html[data-theme='terminal'] .holo { background: #1f1e1d; color: #e8e6e3; border-color: #3a3836; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); backdrop-filter: none; }
+html[data-theme='terminal'] .holo-head { background: #262524; border-bottom-color: #3a3836; }
+html[data-theme='terminal'] .holo-line.user { align-self: stretch; max-width: none; background: none; padding: 0; border-radius: 0; color: #fff; font-weight: 600; }
+html[data-theme='terminal'] .holo-line.user::before { content: '> '; color: var(--holo); }
+html[data-theme='terminal'] .holo-line.assistant { color: #e8e6e3; }
+html[data-theme='terminal'] .holo-line.assistant::before { content: '⏺ '; color: #e8e6e3; }
+html[data-theme='terminal'] .holo-line.tool { background: none; color: #9a948e; }
+html[data-theme='terminal'] .holo-line pre { background: #141312; border-color: #3a3836; }
+html[data-theme='terminal'] .holo-input { background: #1a1918; border-color: #4a4643; border-radius: 6px; }
+html[data-theme='terminal'] .holo-prompt { display: inline; }
+html[data-theme='terminal'] .holo-btn { background: #2d2b29; border-color: #4a4643; color: #e8e6e3; }
+html[data-theme='terminal'] .cmd-suggest { background: #1a1918; border-color: #4a4643; }
+html[data-theme='terminal'] .holo-session { color: #9a948e; }
+
+/* Sakura: soft plum glass, pink accents. */
+html[data-theme='sakura'] .holo { --holo: #ff8fc7 !important; background: linear-gradient(170deg, #3a1f36 0%, #231420 70%); color: #fbeaf3; border-color: rgba(255, 143, 199, 0.5); }
+html[data-theme='sakura'] .holo-line.user { background: #6b2f58; }
+html[data-theme='sakura'] .holo-line.assistant { color: #fbeaf3; }
+html[data-theme='sakura'] .holo-line pre { background: #1a0e17; }
+html[data-theme='sakura'] .holo-line.tool { color: #d7aec4; background: rgba(255, 143, 199, 0.06); }
+html[data-theme='sakura'] .cmd-suggest { background: #2a1726; }
+
+/* Midnight: deep blue, neon violet. */
+html[data-theme='midnight'] .holo { --holo: #a78bfa !important; background: linear-gradient(170deg, #17153a 0%, #0c0b1d 70%); color: #e9e6ff; border-color: rgba(167, 139, 250, 0.5); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 22px rgba(167, 139, 250, 0.3); }
+html[data-theme='midnight'] .holo-line.user { background: #3b2f86; }
+html[data-theme='midnight'] .holo-line.assistant { color: #e9e6ff; }
+html[data-theme='midnight'] .holo-line pre { background: #07061a; }
+html[data-theme='midnight'] .holo-line.tool { color: #b4aee6; background: rgba(167, 139, 250, 0.07); }
+html[data-theme='midnight'] .cmd-suggest { background: #110f2a; }
+
+/* Paper: light. */
+html[data-theme='paper'] .holo { --holo: #7a5cff !important; background: #f7f4ef; color: #2b2530; border-color: #ddd5cb; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); backdrop-filter: none; }
+html[data-theme='paper'] .holo-head { background: #efeae3; border-bottom-color: #ddd5cb; }
+html[data-theme='paper'] .holo-name, html[data-theme='paper'] .perm-title, html[data-theme='paper'] .cmd-label { color: #1d1822; }
+html[data-theme='paper'] .holo-cwd, html[data-theme='paper'] .holo-session { color: #7a7180; }
+html[data-theme='paper'] .holo-status { background: #e6e0d8; }
+html[data-theme='paper'] .holo-btn { color: #2b2530; background: #ffffff; border-color: #d4cbc0; }
+html[data-theme='paper'] .holo-btn:hover { background: #ece6ff; }
+html[data-theme='paper'] .holo-line.user { background: #7a5cff; color: #fff; }
+html[data-theme='paper'] .holo-line.assistant, html[data-theme='paper'] .holo-line.assistant b { color: #2b2530; }
+html[data-theme='paper'] .holo-line code { background: #ebe5dc; color: #3d2f6b; }
+html[data-theme='paper'] .holo-line pre { background: #fffdf9; color: #2b2530; border-color: #e4ddd3; }
+html[data-theme='paper'] .holo-line.tool { color: #6b6370; background: #efeae3; }
+html[data-theme='paper'] .holo-line.system, html[data-theme='paper'] .holo-line.meta { color: #7a7180; }
+html[data-theme='paper'] .holo-line.error { color: #b3263a; background: #fde8eb; }
+html[data-theme='paper'] .holo-input { background: #fff; border-color: #d4cbc0; }
+html[data-theme='paper'] .holo-input textarea { color: #1d1822; }
+html[data-theme='paper'] .holo-input textarea::placeholder { color: #a39aa8; }
+html[data-theme='paper'] .cmd-suggest { background: #fff; border-color: #d4cbc0; }
+html[data-theme='paper'] .cmd-hint { color: #7a7180; }
+html[data-theme='paper'] .session-row .s-meta, html[data-theme='paper'] .holo-line.welcome .w-hint { color: #7a7180; }
+/* The one mic button: slashed when switched off, red while the mic is open. */
+.holo-mic .slash, .dock-mic .slash { display: none; }
+.holo-mic.muted .slash, .dock-mic.muted .slash { display: inline; }
+.holo-mic.muted, .holo-dock .dock-mic.muted { color: #ff8fa3; }
