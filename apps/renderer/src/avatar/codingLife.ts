@@ -15,6 +15,8 @@ export type Focus = 'user' | 'panel' | 'keys' | 'up';
 type Act = 'spin' | 'swivel' | 'handsBehindHead' | 'stretch' | 'drum' | 'glance' | 'feetUp';
 // feetUp is listed twice: "boss mode" is her favourite when there is nothing to do.
 const ACTS: readonly Act[] = ['spin', 'swivel', 'handsBehindHead', 'stretch', 'drum', 'glance', 'feetUp', 'feetUp'];
+/** Seconds an interrupted act takes to ease out. */
+const FADE = 0.6;
 const ACT_LEN: Record<Act, number> = { spin: 2.8, swivel: 3.2, handsBehindHead: 4.5, stretch: 2.6, drum: 2.2, glance: 2.4, feetUp: 10 };
 
 export interface CodingFrame {
@@ -34,7 +36,8 @@ export interface CodingFrame {
  * thinking, working, or waiting for your permission.
  */
 export class CodingLife {
-  private act: { kind: Act; start: number } | null = null;
+  /** The idle act playing; `stopAt` = it was interrupted then and is easing out. */
+  private act: { kind: Act; start: number; stopAt?: number } | null = null;
   private nextAct = rand(6, 12);
   private nextAttention = 0;
   private prevState: AgentState = 'stopped';
@@ -56,12 +59,31 @@ export class CodingLife {
     }
   }
 
+  /** Interrupts the act: it eases out over FADE seconds instead of snapping to idle. */
+  private stopAct(now: number) {
+    if (this.act && this.act.stopAt === undefined) this.act.stopAt = now;
+  }
+
   update(now: number, _dt: number, pose: Pose, state: AgentState, userTyping: boolean): CodingFrame {
-    const out: CodingFrame = { focus: 'user', typing: 0, yaw: 0, handsBusy: { left: 0, right: 0 }, attention: false };
     if (state !== this.prevState) {
-      this.act = null; // a new phase interrupts whatever she was doing
+      this.stopAct(now); // a new phase interrupts whatever she was doing (gently)
       this.prevState = state;
     }
+    // You started typing: a short act finishes, a long one (boss mode, hands behind head)
+    // eases out so she can watch what you write.
+    if (userTyping && this.act && ACT_LEN[this.act.kind] - (now - this.act.start) > 1.2) this.stopAct(now);
+    // The act (or what is left of it) plays under whatever the phase does.
+    const act = this.playAct(now, pose);
+    const out = this.phase(now, pose, state, userTyping);
+    out.yaw += act.yaw;
+    out.handsBusy = { left: Math.max(out.handsBusy.left, act.busy), right: Math.max(out.handsBusy.right, act.busy) };
+    out.typing = Math.max(out.typing * (1 - act.busy), act.typing);
+    if (act.focus && act.weight > 0.5) out.focus = act.focus;
+    return out;
+  }
+
+  private phase(now: number, pose: Pose, state: AgentState, userTyping: boolean): CodingFrame {
+    const out: CodingFrame = { focus: 'user', typing: 0, yaw: 0, handsBusy: { left: 0, right: 0 }, attention: false };
 
     if (state === 'waiting') {
       // Attention: eyes on you, hands off the keys, a wave and a bounce now and then.
@@ -110,6 +132,7 @@ export class CodingLife {
     // Idle (or offline): you are typing → she watches the display.
     if (userTyping) {
       out.focus = 'panel';
+      this.nextAct = Math.max(this.nextAct, now + 4);
       return out;
     }
     out.focus = 'user';
@@ -117,20 +140,31 @@ export class CodingLife {
       this.act = { kind: pick(ACTS), start: now };
       this.nextAct = now + ACT_LEN[this.act.kind] + rand(7, 16);
     }
+    return out;
+  }
+
+  /** The idle act's share of this frame (eased in, out, and out early when interrupted). */
+  private playAct(now: number, pose: Pose): { yaw: number; busy: number; typing: number; focus: Focus | null; weight: number } {
+    const out = { yaw: 0, busy: 0, typing: 0, focus: null as Focus | null, weight: 0 };
     const a = this.act;
     if (!a) return out;
     const t = now - a.start;
     const p = t / ACT_LEN[a.kind];
-    if (p >= 1) {
+    const fade = a.stopAt === undefined ? 1 : 1 - (now - a.stopAt) / FADE;
+    if (p >= 1 || fade <= 0) {
       this.act = null;
       return out;
     }
-    const e = envelope(p, 0.2, 0.25);
+    const f = fade * fade * (3 - 2 * fade);
+    const e = envelope(p, 0.2, 0.25) * f;
+    out.weight = e;
     switch (a.kind) {
       case 'spin': {
-        // A full turn in the chair, easing in and out.
+        // A full turn in the chair, easing in and out. Interrupted: it still lands facing
+        // forward (the turn completes), only the tucked knees and arms ease out.
         const x = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;
         out.yaw = x * TAU;
+        if (a.stopAt !== undefined) a.stopAt = Math.max(a.stopAt, now - FADE * 0.5); // let the spin finish
         // Knees tucked up, arms out for balance, a grin.
         pose.add('leftUpperLeg', -0.35 * e);
         pose.add('rightUpperLeg', -0.35 * e);
@@ -140,13 +174,14 @@ export class CodingLife {
         pose.add('rightUpperArm', 0, 0, -0.7 * e);
         pose.add('spine', -0.06 * e);
         this.face.want('happy', 0.7 * e);
-        out.handsBusy = { left: e, right: e };
+        out.busy = e;
         out.focus = 'user';
         break;
       }
       case 'swivel':
         out.yaw = Math.sin(t * 1.8) * 0.25 * e;
         out.focus = 'panel';
+        out.busy = 0;
         break;
       case 'handsBehindHead':
         for (const side of ['left', 'right'] as const) {
@@ -156,7 +191,7 @@ export class CodingLife {
         pose.add('spine', -0.12 * e);
         pose.add('head', -0.08 * e);
         this.face.want('relaxed', 0.6 * e);
-        out.handsBusy = { left: e, right: e };
+        out.busy = e;
         break;
       case 'stretch':
         for (const side of ['left', 'right'] as const) {
@@ -165,7 +200,7 @@ export class CodingLife {
         }
         pose.add('spine', -0.1 * e);
         this.face.want('relaxed', 0.8 * e);
-        out.handsBusy = { left: e, right: e };
+        out.busy = e;
         break;
       case 'feetUp': {
         // Boss mode: lean back, hands behind the head, feet up on the keyboard,
@@ -188,12 +223,12 @@ export class CodingLife {
         pose.add('rightFoot', Math.max(0, Math.sin(t * 2.4)) * 0.15 * e);
         this.face.want('relaxed', 0.5 * e);
         this.face.want('happy', 0.25 * e);
-        out.handsBusy = { left: e, right: e };
+        out.busy = e;
         out.focus = p > 0.6 ? 'user' : 'panel';
         break;
       }
       case 'drum':
-        out.typing = 0.35;
+        out.typing = 0.35 * f;
         out.focus = 'panel';
         break;
       case 'glance':
