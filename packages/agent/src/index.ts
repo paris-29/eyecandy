@@ -15,6 +15,7 @@ const memory = new MemoryStore();
 import { Voice } from './voice/index.ts';
 import { markEyecandy, recentSessions, sessionHistory } from './sessions.ts';
 import { findFiles } from './files.ts';
+import { claudeExecutable } from './claudeBin.ts';
 
 const EMOTIONS = ['neutral', 'happy', 'excited', 'relaxed', 'shy', 'surprised', 'sad', 'angry', 'pout', 'sleepy', 'thinking', 'confused', 'smug', 'wink', 'bored'];
 const TAG = new RegExp(`\\s*\\[(${EMOTIONS.join('|')})\\]\\s*$`, 'i');
@@ -417,6 +418,14 @@ let generation = 0;
 
 function start(c: AgentConfig) {
   stop();
+  try {
+    claudeExecutable();
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    log('error', message);
+    send({ type: 'status', state: 'error', detail: message });
+    return;
+  }
   const gen = ++generation;
   inbox = new Inbox();
   sessionAllowed = new Set();
@@ -434,6 +443,7 @@ function start(c: AgentConfig) {
       mcpServers: mcpServers(c),
       disallowedTools: c.tools && !c.tools.web ? ['WebSearch', 'WebFetch'] : [],
       canUseTool: canUseTool(c),
+      pathToClaudeCodeExecutable: claudeExecutable(),
       stderr: (line: string) => process.stderr.write(`[claude] ${line}`),
     },
   });
@@ -653,6 +663,7 @@ and may be read aloud), the result first. If something could not be done, say wh
       mcpServers: mcpServers(c),
       disallowedTools: c.tools && !c.tools.web ? ['WebSearch', 'WebFetch'] : [],
       canUseTool: jobCanUseTool(c),
+      pathToClaudeCodeExecutable: claudeExecutable(),
       maxTurns: 40,
       stderr: (line: string) => process.stderr.write(`[routine] ${line}`),
     },

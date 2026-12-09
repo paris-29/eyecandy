@@ -11,3 +11,7 @@ assets/models/*
 !assets/models/Nyx.vrm
 assets/animations/*
 !assets/animations/README.md
+
+# staged by packages/agent/scripts/bundle.mjs for installers
+apps/shell/resources/agent/*
+!apps/shell/resources/agent/README.md

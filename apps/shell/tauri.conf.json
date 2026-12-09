@@ -7,7 +7,7 @@
     "devUrl": "http://127.0.0.1:1420",
     "frontendDist": "../renderer/dist",
     "beforeDevCommand": "pnpm --filter @eyecandy/renderer dev",
-    "beforeBuildCommand": "pnpm --filter @eyecandy/renderer build"
+    "beforeBuildCommand": "pnpm --filter @eyecandy/agent bundle && pnpm --filter @eyecandy/renderer build"
   },
   "app": {
     "windows": [
@@ -30,7 +30,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["appimage", "deb", "nsis", "msi"],
+    "targets": [
+      "appimage",
+      "deb",
+      "rpm",
+      "nsis",
+      "msi"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,7 +45,12 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper" }
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    },
+    "resources": {
+      "resources/agent/": "agent/"
     }
   }
 }

@@ -19,23 +19,50 @@ pub struct Running {
     stdin: ChildStdin,
 }
 
-/// Where the sidecar's sources live. Dev builds run it from the repo with tsx;
-/// bundling it for release builds is still to do.
+/// Where the sidecar's sources live when running from the repo (dev, and local installs
+/// built from it): started with tsx.
 fn agent_dir() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/agent"))
 }
 
-fn spawn(app: &AppHandle) -> Result<Running, String> {
+/// The user's Node (22+) for the bundled sidecar: `EYECANDY_NODE`, then PATH.
+fn node_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("EYECANDY_NODE").map(PathBuf::from).filter(|p| p.exists()) {
+        return Some(p);
+    }
+    let exe = if cfg!(windows) { "node.exe" } else { "node" };
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(exe)).find(|p| p.exists())
+}
+
+/// How to start the sidecar: from the repo with tsx when it is there (and
+/// `EYECANDY_BUNDLED_AGENT` is not set), else the copy bundled into the installer
+/// (`resources/agent/index.mjs`, packages/agent/scripts/bundle.mjs) with the user's Node.
+fn agent_command(app: &AppHandle) -> Result<Command, String> {
     let dir = agent_dir();
-    let tsx = dir.join("node_modules/.bin/tsx");
-    let mut child = Command::new(&tsx)
-        .arg("src/index.ts")
-        .current_dir(&dir)
+    let tsx = dir.join(if cfg!(windows) { "node_modules/.bin/tsx.cmd" } else { "node_modules/.bin/tsx" });
+    if tsx.exists() && std::env::var_os("EYECANDY_BUNDLED_AGENT").is_none() {
+        let mut c = Command::new(tsx);
+        c.arg("src/index.ts").current_dir(&dir);
+        return Ok(c);
+    }
+    let res = app.path().resource_dir().map_err(|e| e.to_string())?.join("agent");
+    let entry = res.join("index.mjs");
+    if !entry.exists() {
+        return Err(format!("her assistant is missing from this install ({})", entry.display()));
+    }
+    let node = node_path().ok_or("her assistant needs Node.js 22 or newer: install it from https://nodejs.org and reopen the chat")?;
+    let mut c = Command::new(node);
+    c.arg(entry).current_dir(&res).env("EYECANDY_BUNDLED", "1");
+    Ok(c)
+}
+
+fn spawn(app: &AppHandle) -> Result<Running, String> {
+    let mut child = agent_command(app)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("could not start the agent ({}): {e}", tsx.display()))?;
+        .map_err(|e| format!("could not start her assistant: {e}"))?;
     let stdin = child.stdin.take().ok_or("agent has no stdin")?;
     let stdout = child.stdout.take().ok_or("agent has no stdout")?;
     let stderr = child.stderr.take().ok_or("agent has no stderr")?;
