@@ -156,7 +156,7 @@ franchises; models must be original or properly licensed.
   permission cards; a window that opens later sends `status-query` to get them (the chat
   window does; holo dedupes cards by `data-perm`). Switching chat -> coding closes the chat
   window; `perch-lost` is ignored in coding mode.
-- Ground shadow (`groundShadow` in main.ts, under `popper`): soft ellipse at the feet; wider
+- Ground shadow (`groundShadow` in main.ts, under `popper`; demo `&bg=#fff` to see it on a light page): soft ellipse at the feet; wider
   under the chair/couch; fades while held/jumping; hidden when perched or hiding.
 - Continue (`packages/agent/src/sessions.ts`): sessions live in Claude Code's store; Eyecandy's
   are tagged `eyecandy` (`tagSession` after the first turn, and on resume). `sessions` lists
@@ -400,9 +400,17 @@ every ~50-110 s (energy scales it) when nothing else is going on; the agent can 
   playing with her, she waves "brb", walks off the nearer side (`stroll.walkTo`, off-screen),
   stays away 1-4 min, walks back in ("I'm back!", hearts). A reply or permission request
   brings her back at once.
-- Care (`settings.care`): break + stretch after ~55 min of activity, water every ~90 min,
-  once a night after 00:30 "go to sleep"; spoken too when voice is on. Welcome back (wave) when
-  the mouse moves after 8+ min away.
+- Care (`settings.care`, `care` + `life()` in main.ts; spoken too when voice is on): break +
+  stretch after ~55 min of activity, water every ~90 min, eye rest every ~40 min, lunch
+  (12:30-14:30) and dinner (19:30-21:30) once a day, after 00:30 "go to sleep" then gentler
+  repeats every 45 min (rub-eyes pose), a heads-up 5 min before reminders/alarms. Welcome back
+  after 8+ min away: the first one in the morning lists today's reminders; after 2 h+ "missed
+  you" + hearts. `careAfterTurn`: 2 failed turns within 15 min -> comfort + hug pose; 3 long
+  successful ones within 30 min -> cheer pose.
+- Voice care (sidecar): a permission card with voice on is also asked out loud
+  (`askByVoice` -> `Voice.ask`): "yes/okay/go ahead" = once, "always/this session" = session,
+  "no/stop/wait" = deny; the windows mark the card (`permission-answered`); a click cancels
+  the question. A spoken request with no reply text for 7 s gets a filler ("Hmm, one sec…").
 - Work feelings: a turn that fails -> sad; a long one (45 s+) that succeeds -> excited +
   sparkle (+ wave outside coding mode).
 - Talking first (`settings.talksFirst`): every ~45-90 min when you are present, quiet for 15+

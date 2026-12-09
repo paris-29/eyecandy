@@ -167,6 +167,7 @@ function canUseTool(config: AgentConfig) {
     const d = describe(toolName, input);
     send({ type: 'permission', id, tool: toolName, ...d });
     send({ type: 'status', state: 'waiting', detail: d.title });
+    askByVoice(id, d.title);
     return new Promise<PermissionResult>((resolve) => {
       pending.set(id, resolve);
       opts.signal.addEventListener('abort', () => {
@@ -181,8 +182,29 @@ function canUseTool(config: AgentConfig) {
   };
 }
 
+/** Voice on: she asks for the OK out loud and a spoken yes / no / always answers the card. */
+function askByVoice(id: string, title: string) {
+  if (!voice.ready) return;
+  const what = title.charAt(0).toLowerCase() + title.slice(1);
+  voice.ask(`I need your okay to ${what}. Yes or no?`, (text) => {
+    const t = text.toLowerCase().replace(/[^a-z' ]/g, ' ');
+    const has = (re: RegExp) => re.test(` ${t} `);
+    let d: 'once' | 'session' | 'deny' | null = null;
+    if (has(/ (no|nope|don't|do not|deny|stop|cancel|wait|nah) /)) d = 'deny';
+    else if (has(/ (always|every time|this session|for the session|allow all) /)) d = 'session';
+    else if (has(/ (yes|yeah|yep|yup|sure|okay|ok|allow|go ahead|do it|go for it|fine|approved?) /)) d = 'once';
+    if (!d || !pending.has(id)) return false;
+    // Tell every window the card is answered, then answer it.
+    send({ type: 'permission-answered', id, decision: d });
+    answerPermission(id, d);
+    voice.say(d === 'deny' ? 'Okay, I won’t.' : d === 'session' ? 'Okay, for the rest of this session.' : 'Okay!');
+    return true;
+  });
+}
+
 function answerPermission(id: string, decision: 'once' | 'session' | 'deny') {
   openPermissions.delete(id);
+  voice.cancelAsk();
   const resolve = pending.get(id);
   const tool = permissionTool.get(id);
   permissionTool.delete(id);
@@ -350,6 +372,10 @@ function withContext(text: string): string {
   ];
   return `<eyecandy-context>${parts.join('; ')}</eyecandy-context>\n${text}`;
 }
+/** Voice turns: a short filler if the answer takes a while to start. */
+const FILLERS = ['Hmm, one sec…', 'Let me check.', 'On it, give me a moment.', 'Okay, looking…'];
+let fillerTimer: NodeJS.Timeout | null = null;
+let repliedThisTurn = false;
 /** Voice: what she hears becomes a message to the assistant; the answer is spoken. */
 let speakReplies = false;
 /** Turns stopped by talking over her whose `result` is still to come (their text is not spoken). */
@@ -367,6 +393,13 @@ const voice = new Voice({
     turnRunning = true;
     selfTurn = false;
     inbox?.push(withContext(`[voice] ${text}`));
+    // Nothing said for a while (she is reading or running things): a short "one sec".
+    if (fillerTimer) clearTimeout(fillerTimer);
+    repliedThisTurn = false;
+    fillerTimer = setTimeout(() => {
+      fillerTimer = null;
+      if (turnRunning && !repliedThisTurn) voice.say(FILLERS[Math.floor(Math.random() * FILLERS.length)]);
+    }, 7000);
   },
   interrupt: () => {
     if (!current) return;
@@ -494,6 +527,7 @@ function handle(m: SDKMessage, text: Map<number, string>, tools: Map<string, str
       if (e.type === 'message_start') text.clear();
       if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') {
         text.set(e.index, (text.get(e.index) ?? '') + e.delta.text);
+        repliedThisTurn = true;
         if (!selfTurn) {
           send({ type: 'text', turn: `t${turn}-${e.index}`, delta: e.delta.text });
           if (!interruptedTurns) voice.replyText(e.delta.text);

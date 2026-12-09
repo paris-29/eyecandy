@@ -17,6 +17,8 @@ export type ToUi =
   | { type: 'reply'; turn: string; text: string; emotion?: string }
   | { type: 'tool'; id: string; name: string; title: string; phase: 'start' | 'end'; ok?: boolean; detail?: string }
   | { type: 'permission'; id: string; tool: string; title: string; detail: string; risk: Risk }
+  /** A permission card was answered some other way (her voice): mark it in every window. */
+  | { type: 'permission-answered'; id: string; decision: 'once' | 'session' | 'deny' }
   | { type: 'emote'; tag: string; intensity?: number }
   | { type: 'result'; ok: boolean; costUsd?: number; durationMs?: number; error?: string }
   | { type: 'session'; sessionId: string }

@@ -157,8 +157,9 @@ const groundShadow = (() => {
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
   const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  grd.addColorStop(0, 'rgba(0,0,0,0.42)');
-  grd.addColorStop(0.5, 'rgba(0,0,0,0.18)');
+  grd.addColorStop(0, 'rgba(0,0,0,0.62)');
+  grd.addColorStop(0.45, 'rgba(0,0,0,0.32)');
+  grd.addColorStop(0.75, 'rgba(0,0,0,0.1)');
   grd.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = grd;
   g.fillRect(0, 0, 128, 128);
@@ -885,6 +886,7 @@ onAgent((m) => {
   if (m.type === 'status' && (m.state === 'thinking' || m.state === 'working') && !longTurnFrom) longTurnFrom = wallS();
   if (m.type === 'result' && a) {
     const long = longTurnFrom && wallS() - longTurnFrom > 45;
+    careAfterTurn(m.ok, !!long);
     longTurnFrom = 0;
     if (!m.ok) a.emotions.show('sad', nowS(), 0.7, 2.5);
     else if (long) {
@@ -972,6 +974,15 @@ function announce(r: Reminder) {
 window.setInterval(() => {
   if (DEMO) return;
   const now = Date.now();
+  // A heads-up five minutes before reminders and alarms (timers just ring).
+  for (const r of planner.reminders) {
+    if (r.done || r.kind === 'timer' || care.headsUp.has(r.id)) continue;
+    const left = r.at - now;
+    if (left > 4 * 60_000 && left <= 5 * 60_000 && settings.care) {
+      care.headsUp.add(r.id);
+      nudge(`In 5 minutes: ${r.text}`, () => avatar?.reactions.wave(nowS()));
+    }
+  }
   const due = planner.reminders.filter((r) => !r.done && r.at <= now);
   if (!due.length) return;
   for (const r of due) r.done = true; // local copy, so it fires once
@@ -1574,7 +1585,49 @@ async function comeBack() {
 }
 
 /** Care: breaks, water, sleep. Lines are short and in her voice when voice is on. */
-const care = { lastBreak: wallS(), lastWater: wallS(), nightDay: '' };
+const care = {
+  lastBreak: wallS(),
+  lastWater: wallS(),
+  lastEyes: wallS(),
+  nightDay: '',
+  lastNight: 0,
+  morningDay: '',
+  lunchDay: '',
+  dinnerDay: '',
+  /** Reminders already given a 5-minute heads-up. */
+  headsUp: new Set<string>(),
+  /** Recent turn results (wall s, ok, long) for comfort and cheers. */
+  results: [] as Array<{ at: number; ok: boolean; long: boolean }>,
+  lastComfort: 0,
+  lastCheer: 0,
+};
+const pickLine = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
+/** "morning" | "afternoon" | "evening" | "night" for greetings. */
+function partOfDay(d = new Date()): 'morning' | 'afternoon' | 'evening' | 'night' {
+  const h = d.getHours();
+  return h >= 5 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : h >= 17 && h < 22 ? 'evening' : 'night';
+}
+/** After each finished turn: comfort after a rough patch, a cheer after a good run. */
+function careAfterTurn(ok: boolean, long: boolean) {
+  const a = avatar;
+  if (!a || !settings.care) return;
+  const wall = wallS();
+  care.results.push({ at: wall, ok, long });
+  care.results = care.results.filter((r) => wall - r.at < 30 * 60);
+  const recentFails = care.results.filter((r) => !r.ok && wall - r.at < 15 * 60).length;
+  const goodRun = care.results.filter((r) => r.ok && r.long).length;
+  if (!ok && recentFails >= 2 && wall - care.lastComfort > 20 * 60) {
+    care.lastComfort = wall;
+    window.setTimeout(
+      () =>
+        nudge(pickLine(["That's a few misses in a row… deep breath. Want to try another way?", "Rough patch, huh. We'll get it. Short break first?", "Hey, it's okay. Bugs are just puzzles being difficult."]), () => strikePose('hug', 3.5)),
+      2500,
+    );
+  } else if (ok && long && goodRun >= 3 && wall - care.lastCheer > 30 * 60) {
+    care.lastCheer = wall;
+    window.setTimeout(() => nudge(pickLine(["We're on a roll today! ✨", 'Three big ones done. Look at you go!', 'Productive day~ proud of you!']), () => strikePose('cheer', 3)), 2000);
+  }
+}
 function nudge(text: string, act?: () => void) {
   if (away || peek) return;
   bubble.say(text);
@@ -1599,7 +1652,20 @@ function life(now: number) {
     if (wall - lastActivity > 8 * 60 && !away && !peek && !a.grab.held) {
       // Welcome back after a while away from the computer.
       a.reactions.wave(nowS());
-      bubble.say(new Date().getHours() < 11 ? 'Good morning! ☀' : 'Welcome back!');
+      const gone = wall - lastActivity;
+      const today = new Date().toDateString();
+      if (partOfDay() === 'morning' && care.morningDay !== today) {
+        // The first hello of the day, with what's planned.
+        care.morningDay = today;
+        const end = new Date();
+        end.setHours(23, 59, 59, 999);
+        const due = planner.reminders.filter((r) => !r.done && r.at < end.getTime()).sort((x, y) => x.at - y.at);
+        const plan = due.length ? ` You have ${due.length} reminder${due.length > 1 ? 's' : ''} today, first at ${formatWhen(due[0].at)}.` : '';
+        nudge(`Good morning! ☀${plan}`);
+      } else if (gone > 2 * 3600) {
+        bubble.say(pickLine([`Good ${partOfDay()}! I missed you~`, 'You were gone ages! Welcome back 💕', 'There you are! Welcome back.']));
+        effects.hearts((({ x, y }) => ({ x, y: y + 30 }))(headOnScreen(a)));
+      } else bubble.say(pickLine(['Welcome back!', 'Hey, you’re back!', `Good ${partOfDay()}!`]));
       activeSince = wall;
     }
     if (wall - lastActivity > 10 * 60) activeSince = wall;
@@ -1627,9 +1693,25 @@ function life(now: number) {
     const d = new Date();
     const night = d.getHours() >= 0 && d.getHours() < 5 && (d.getHours() > 0 || d.getMinutes() >= 30);
     const today = d.toDateString();
+    const mins = d.getHours() * 60 + d.getMinutes();
     if (night && care.nightDay !== today && wall - activeSince > 10 * 60) {
       care.nightDay = today;
+      care.lastNight = wall;
       nudge("It's really late… maybe get some sleep soon? 🌙", () => a.emotions.show('sleepy', nowS(), 0.8, 4));
+    } else if (night && care.nightDay === today && wall - care.lastNight > 45 * 60) {
+      // Still up: gentler and gentler, with a yawn.
+      care.lastNight = wall;
+      nudge(pickLine(["Still up? Your future self says go to bed 😴", 'I’m getting sleepy just watching… bed soon?', 'Last thing, then sleep. Promise me?']), () => strikePose('rubEyes', 3));
+    } else if (mins >= 12 * 60 + 30 && mins < 14 * 60 + 30 && care.lunchDay !== today && wall - activeSince > 20 * 60) {
+      care.lunchDay = today;
+      nudge(pickLine(['Lunch time! Did you eat? 🍱', 'Have you had lunch yet? Go eat something~']), () => a.antics.play('hum', nowS()));
+    } else if (mins >= 19 * 60 + 30 && mins < 21 * 60 + 30 && care.dinnerDay !== today && wall - activeSince > 20 * 60) {
+      care.dinnerDay = today;
+      nudge(pickLine(['Dinner time 🍜 Don’t skip it!', 'Have you eaten dinner? Food first, code after~']));
+    } else if (wall - activeSince > 40 * 60 && wall - care.lastEyes > 40 * 60 && wall - care.lastBreak > 15 * 60) {
+      // Eye rest: look far away for twenty seconds (she closes her eyes with you).
+      care.lastEyes = wall;
+      nudge(pickLine(['Eye break: look at something far away for 20 seconds 👀', 'Rest your eyes with me for a few seconds~']), () => a.emotions.show('relaxed', nowS(), 0.9, 5));
     } else if (wall - activeSince > 55 * 60 && wall - care.lastBreak > 55 * 60) {
       care.lastBreak = wall;
       nudge("You've been at it for an hour. Stretch with me?", () => a.idle.trigger('stretch', nowS()));
@@ -2117,6 +2199,9 @@ async function start() {
     // `&emote=tag` shows an emotion at the start of the demo.
     const em = q.get('emote') as EmotionTag | null;
     if (em) avatar.emotions.show(em, 100);
+    // `&bg=#fff` paints the page behind her (to check the shadow on a light desktop).
+    const bg = q.get('bg');
+    if (bg) document.body.style.background = bg;
     // `&type=/mo` puts text in the panel input (shows the command / file suggestions).
     const typed = q.get('type');
     if (typed !== null) {
@@ -2342,8 +2427,8 @@ function frame(now: number, dt: number) {
     const mat = groundShadow.material as THREE.MeshBasicMaterial;
     mat.opacity += (want - mat.opacity) * Math.min(1, dt * 8);
     groundShadow.visible = mat.opacity > 0.02;
-    const wide = codingOn ? 0.75 : lounging ? 1.05 : 0.5;
-    groundShadow.scale.set(wide * k, (codingOn ? 0.5 : 0.36) * k, 1);
+    const wide = codingOn ? 0.8 : lounging ? 1.1 : 0.62;
+    groundShadow.scale.set(wide * k, (codingOn ? 0.55 : 0.42) * k, 1);
     // The hover chair bobs above the floor; the shadow stays on it.
     groundShadow.position.set(codingOn ? 0.05 * k : 0, shadowFloor - popper.position.y, codingOn ? 0.05 * k : 0);
   }

@@ -60,6 +60,8 @@ export class Voice {
   private recent: string[] = [];
   private settleTimer: NodeJS.Timeout | null = null;
   private lastProgress = { at: -1, detail: '' };
+  /** She asked you something (a permission): the next thing you say answers it. */
+  private asking: { answer: (text: string) => boolean; until: number } | null = null;
 
   constructor(private hooks: VoiceHooks) {}
 
@@ -157,6 +159,28 @@ export class Voice {
     }
   }
 
+  // ---- asking you ---------------------------------------------------------------------
+
+  /**
+   * Says `question` and listens for the answer; `answer` gets what you say and returns true
+   * when it understood it (it is then not sent to the assistant). With the mic switched off
+   * she only says it.
+   */
+  ask(question: string, answer: (text: string) => boolean): void {
+    if (!this.ready || !this.cfg) return;
+    this.say(question);
+    if (this.cfg.muted) return;
+    this.asking = { answer, until: Date.now() + 30_000 };
+    // Listen once the question has been spoken (settleSoon starts listening in a convo).
+    this.convo = true;
+    this.settleSoon();
+  }
+
+  /** The question was answered elsewhere (a click on the card): stop waiting for it. */
+  cancelAsk(): void {
+    this.asking = null;
+  }
+
   // ---- hearing ---------------------------------------------------------------------
 
   /** Push-to-talk (mic button, menu, T key): interrupts her and listens. */
@@ -208,6 +232,17 @@ export class Voice {
     if (!text || !/[a-z]/i.test(text)) return back();
     // Her own voice from the speakers?
     if (overlapsPlayback && isEcho(text, this.recent.join(' '))) return back();
+
+    // The answer to something she asked (yes / no to a permission).
+    if (this.asking && Date.now() < this.asking.until && (expecting || this.convo)) {
+      const a = this.asking;
+      if (a.answer(text)) {
+        this.asking = null;
+        this.hooks.send({ type: 'heard', text, toAssistant: false });
+        this.convo = false;
+        return this.turnOpen ? this.set('replying') : this.rest();
+      }
+    }
 
     // Talking over her (or over the assistant still working on a spoken request).
     if (busy && (this.convo || expecting)) {

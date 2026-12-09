@@ -404,6 +404,14 @@ export function createHolo(root: HTMLElement, hooks: HoloHooks) {
         info.id = m.sessionId;
         showInfo();
         break;
+      case 'permission-answered': {
+        const card = log.querySelector<HTMLElement>(`[data-perm="${CSS.escape(m.id)}"]`);
+        if (card && !card.classList.contains('answered')) {
+          card.classList.add('answered');
+          card.querySelector('.perm-actions')!.innerHTML = `<span>🎙 ${m.decision === 'deny' ? 'Denied' : m.decision === 'session' ? 'Allowed for this session' : 'Allowed once'}</span>`;
+        }
+        break;
+      }
       case 'result':
         info.turns++;
         info.cost += m.costUsd ?? 0;
