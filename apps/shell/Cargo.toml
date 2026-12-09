@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Eyecandy desktop shell: transparent avatar window, input and OS access"
 edition = "2021"
 publish = false
+license-file = "../../LICENSE.md"
 
 [[bin]]
 name = "eyecandy"

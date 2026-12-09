@@ -8,5 +8,6 @@
     "build": "pnpm --filter @eyecandy/shell tauri build",
     "dev:web": "pnpm --filter @eyecandy/renderer dev",
     "typecheck": "pnpm -r typecheck"
-  }
+  },
+  "license": "PolyForm-Noncommercial-1.0.0"
 }

@@ -17,9 +17,6 @@ nothing pushed. `eyecandy-mvp` is exactly as you left it.
   ```
   New settings fields (`micMuted`, `moodPoses`) need the new binary: the old shell drops
   fields it does not know.
-- Remote Control is running in this repo (session "Eyecandy overnight"):
-  https://claude.ai/code/session_015SLeqXq2h7vXUivhwSJSy4 . Stop it with
-  `pkill -f "claude remote-control"`.
 
 ## What changed (9 commits)
 

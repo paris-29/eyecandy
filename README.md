@@ -94,6 +94,13 @@ licence allows it; Settings shows each model's licence fields. The built-in char
 and Momo are original characters (`docs/characters/`). Please don't ship characters from
 existing franchises.
 
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free to use, study, change and share for any
+noncommercial purpose (personal use, hobby projects, research, schools, charities).
+**Selling it or using it commercially is not allowed** without written permission. Ask
+if you'd like a commercial licence.
+
 ## Status
 
 v1 beta, Linux first. Windows: the shell builds; voice capture and a few desktop tools are

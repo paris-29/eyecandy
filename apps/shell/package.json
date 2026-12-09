@@ -8,5 +8,6 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0"
-  }
+  },
+  "license": "PolyForm-Noncommercial-1.0.0"
 }
