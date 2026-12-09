@@ -26,6 +26,11 @@ up a hover chair and a holographic display and does real work through Claude Cod
 | <img src="docs/screenshots/settings-character.png" alt="Settings › Character: a live stage with pose buttons, character cards and the model list" width="430"> | **Make her yours.** Characters are a VRM + a personality + habits (energy, how she reacts, her voice). The Character page opens with her alive on a stage, pose buttons, a card per character and every model with its licence. Profiles switch character + brain: Claude Code login, an Anthropic API key, or any Anthropic-compatible endpoint (Ollama, LM Studio, a gateway). |
 | **Routines (cron for her).** "Every weekday at 9, give me a morning brief." She runs it on her own, in a session that can't ask for permissions, and tells you the result: a bubble, a notification, her voice. Plus to-dos, reminders, alarms and timers she announces. | <img src="docs/screenshots/routines.png" alt="Planner › Routines with templates and a schedule form" width="260"> |
 
+**A real chat.** `/` commands (new, resume, model, cd, compact, status, theme…), `@file`
+mentions from your project, a session line (model, turns, cost), a chat window you can
+maximise or pop out of coding mode, and five themes: Holo, Terminal (the Claude Code look),
+Sakura, Paper, Midnight.
+
 **Voice, offline.** "Hey Momo…": Silero VAD + Moonshine speech recognition + Kokoro voice, all
 on the CPU through sherpa-onnx (models download once, ~460 MB). Talk over her to interrupt; a
 mic switch keeps the microphone closed; `eyecandy --talk` is push-to-talk for any hotkey or
@@ -92,5 +97,5 @@ existing franchises.
 ## Status
 
 v1 beta, Linux first. Windows: the shell builds; voice capture and a few desktop tools are
-still Linux-only. Ideas in progress: a camera hand-sign wake word (instead of an open mic),
-themes, a full Claude-Code-style chat window.
+still Linux-only. Next: a camera hand-sign wake word (instead of an open mic), earbud
+push-to-talk, the launch film.
