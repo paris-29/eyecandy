@@ -168,6 +168,24 @@ const groundShadow = (() => {
 })();
 popper.add(groundShadow);
 let shadowFloor = 0;
+/** Coding mode: how far she and the chair are raised so her shoes stay in the window (m). */
+let codingLift = 0;
+let codingLiftWant = 0;
+const footProbe = new THREE.Vector3();
+/** The lift that puts her lowest foot (plus the shoe under the bone) just above the window's bottom. */
+function liftForFeet(a: { vrm: VRM }): number {
+  const k = framing.height / 1.6;
+  let low = Infinity;
+  for (const bone of ['leftToes', 'rightToes', 'leftFoot', 'rightFoot'] as const) {
+    const node = a.vrm.humanoid.getRawBoneNode(bone);
+    if (node) low = Math.min(low, node.getWorldPosition(footProbe).y);
+  }
+  if (!Number.isFinite(low)) return 0;
+  const sole = low - 0.075 * k;
+  const viewBottom = camera.position.y - (framing.height * MARGIN) / 2;
+  // Measured with the current lift applied: the lift needed without it, never negative.
+  return Math.max(0, viewBottom + 0.02 * k - (sole - codingLift));
+}
 
 /** Coding mode props: hover chair and holo keyboard (under popper, like the couch). */
 const codingProps = new THREE.Group();
@@ -2102,7 +2120,10 @@ function frame(now: number, dt: number) {
   codingProps.scale.setScalar(Math.max(0.001, codingScale(wall)));
   codingProps.visible = codingProps.scale.x > 0.002;
   // The hover chair bobs gently, and she floats with it.
-  popper.position.y = codingOn ? Math.sin(wall * 1.6) * 0.012 * (framing.height / 1.6) : 0;
+  // In coding mode she (and the chair) also rise just enough that her shoes stay inside the
+  // window: seated with dangling legs (or feet up) they would reach past its bottom edge.
+  codingLift += ((codingOn ? codingLiftWant : 0) - codingLift) * Math.min(1, dt * 4);
+  popper.position.y = (codingOn ? Math.sin(wall * 1.6) * 0.012 * (framing.height / 1.6) : 0) + codingLift;
   // In coding mode she appears in the left part of the window, the display takes the
   // right: shift the view (not her body, which would swing her skirt and hair).
   const collapsed = holo.collapsed;
@@ -2263,6 +2284,8 @@ function frame(now: number, dt: number) {
   a.ik.solve({ left: Math.max(busy.left, held), right: Math.max(busy.right, held) });
   a.face.update(now, dt);
   a.vrm.update(dt);
+  // Only ever up while at the desk (feet up must not make the chair sink); reset on leaving.
+  codingLiftWant = codingOn ? Math.max(codingLiftWant, liftForFeet(a)) : 0;
   const hs = headOnScreen(a);
   bubble.anchor(hs.x, hs.y);
   if (holo.collapsed && (codingOn || chatOn)) {
